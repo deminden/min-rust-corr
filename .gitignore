@@ -18,6 +18,7 @@ outputs/
 
 # System files
 .DS_Store
+._*
 Thumbs.db
 *~
 .#*
@@ -38,6 +39,7 @@ Thumbs.db
 
 # Test fixtures and tool inputs are tracked
 !tests/fixtures/**
+tests/fixtures/._*
 
 # Python build artefacts
 __pycache__/
