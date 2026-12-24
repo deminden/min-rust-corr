@@ -71,21 +71,23 @@ pub struct Grid<'a> {
 }
 
 impl Grid<'_> {
-    /// Fill rows `rows` of a row-major block cell by cell. Diagonal and dead
+    /// Fill rows `rows`, columns `cols`, of a row-major block (complete
+    /// rows of the output) cell by cell. Diagonal and dead
     /// cells are written here; `eval(i, j, cell, current)` computes the
     /// others and returns (r, p), where `current` is the value already in
     /// `out` (the matrix-product result for Gram engines).
     pub fn fill(
         &self,
         rows: Range<usize>,
+        cols: Range<usize>,
         out: &mut [f64],
         mut pout: Option<&mut [f64]>,
         mut eval: impl FnMut(usize, usize, Cell, f64) -> (f64, f64),
     ) {
         let nb = self.b.len();
         for (k, i) in rows.enumerate() {
-            let j0 = if self.upper && self.sym { i } else { 0 };
-            for j in j0..nb {
+            let j0 = if self.upper && self.sym { i.max(cols.start) } else { cols.start };
+            for j in j0..cols.end {
                 let idx = k * nb + j;
                 let cell = Cell::classify(self.sym, i, j, self.a[i], self.b[j]);
                 let (r, p) = cell.fixed().unwrap_or_else(|| eval(i, j, cell, out[idx]));

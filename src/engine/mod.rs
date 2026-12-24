@@ -21,6 +21,9 @@ use std::ops::Range;
 /// count) so results are bit-identical for any number of threads.
 pub const TASK_ROWS: usize = 16;
 
+/// Columns evaluated together by the pairwise engine.
+pub const TILE_COLS: usize = 16;
+
 /// Gram methods: one row (finite values only) → unit-norm vector.
 pub trait RowTransform: Sync {
     /// Per-thread scratch space.
@@ -88,6 +91,23 @@ pub trait PairKernel: Sync {
         sh: &Self::Shared,
         s: &mut Self::Scratch,
     ) -> PairStat;
+    /// Evaluate all pairs of two small sets of prepared rows into `out`
+    /// (row-major, `a.len() × b.len()`). Override it when the pairs can
+    /// share work or memory traffic; results must equal [`Self::eval`].
+    fn eval_block(
+        &self,
+        a: &[&Self::Prepared],
+        b: &[&Self::Prepared],
+        sh: &Self::Shared,
+        s: &mut Self::Scratch,
+        out: &mut [PairStat],
+    ) {
+        for (x, row) in a.iter().zip(out.chunks_exact_mut(b.len())) {
+            for (y, o) in b.iter().zip(row) {
+                *o = self.eval(x, y, sh, s);
+            }
+        }
+    }
     /// Evaluate on already-gathered pairwise-complete values.
     fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &Self::Shared, s: &mut Self::Scratch) -> PairStat;
     /// P-value of a statistic.

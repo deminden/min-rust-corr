@@ -14,8 +14,9 @@ use crate::error::Result;
 use crate::options::PvalueSpec;
 use crate::prep::rank::{TieSums, dense_ranks};
 use crate::prep::standardize::all_equal;
+use crate::simd;
 use crate::stats::normal::NormalTail;
-use bitset::SignBits;
+use bitset::{SBlock, SignBits};
 use knight::{KnightScratch, kendall_s};
 
 /// Kendall tau-b kernel.
@@ -81,13 +82,22 @@ impl KendallRow {
 pub struct KendallScratch {
     knight: KnightScratch,
     counts: Vec<u32>,
+    block: Vec<i64>,
     gx: KendallRow,
     gy: KendallRow,
 }
 
+/// The bitsets of all rows, when every row has them.
+fn all_bits<'a>(rows: &[&'a KendallRow]) -> Option<Vec<&'a SignBits>> {
+    rows.iter().map(|r| r.bits.as_ref()).collect()
+}
+
 fn tau_b(a: &KendallRow, b: &KendallRow, s: &mut KnightScratch) -> PairStat {
+    tau_from_s(a, b, a.s(b, s))
+}
+
+fn tau_from_s(a: &KendallRow, b: &KendallRow, sv: i64) -> PairStat {
     let n = a.n;
-    let sv = a.s(b, s);
     let n0 = (n as u64) * (n as u64 - 1) / 2;
     let den = ((n0 - a.ties.pairs) as f64 * (n0 - b.ties.pairs) as f64).sqrt();
     let value = if den > 0.0 { sv as f64 / den } else { f64::NAN };
@@ -118,6 +128,28 @@ impl PairKernel for Kendall {
 
     fn eval(&self, a: &KendallRow, b: &KendallRow, _: &KendallShared, s: &mut KendallScratch) -> PairStat {
         tau_b(a, b, &mut s.knight)
+    }
+
+    fn eval_block(
+        &self,
+        a: &[&KendallRow],
+        b: &[&KendallRow],
+        _: &KendallShared,
+        s: &mut KendallScratch,
+        out: &mut [PairStat],
+    ) {
+        let rows = a.iter().zip(out.chunks_exact_mut(b.len()));
+        if let (Some(x), Some(y)) = (all_bits(a), all_bits(b)) {
+            s.block.resize(a.len() * b.len(), 0);
+            simd::run(SBlock { a: &x, b: &y, out: &mut s.block });
+            for ((x, row), sv) in rows.zip(s.block.chunks_exact(b.len())) {
+                row.iter_mut().zip(b).zip(sv).for_each(|((o, y), &sv)| *o = tau_from_s(x, y, sv));
+            }
+        } else {
+            for (x, row) in rows {
+                row.iter_mut().zip(b).for_each(|(o, y)| *o = tau_b(x, y, &mut s.knight));
+            }
+        }
     }
 
     fn eval_gathered(&self, x: &[f64], y: &[f64], _: &KendallShared, s: &mut KendallScratch) -> PairStat {

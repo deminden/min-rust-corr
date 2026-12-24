@@ -11,10 +11,17 @@
 //! i.e. O(n²/64) per pair with no sorting. Used whenever the bitsets of all
 //! rows fit in [`BUDGET_BYTES`]; otherwise Knight's algorithm is used.
 
+use std::ops::Range;
+
+use crate::simd::{self, Kernel};
+
 use super::popcount::{and_count, masked_xor_count, masked2_xor_count, xor_count};
 
 /// Memory allowed for the bitsets of all rows of one computation.
 pub const BUDGET_BYTES: usize = 512 << 20;
+
+/// Words per row processed together by [`SBlock`].
+const CHUNK_WORDS: usize = 128;
 
 /// Words per bitset for `n` observations.
 pub fn words(n: usize) -> usize {
@@ -86,13 +93,63 @@ impl SignBits {
 
     /// Kendall's S between two rows of equal length.
     pub fn s(&self, o: &SignBits) -> i64 {
-        let (both, disc) = match (&self.t, &o.t) {
-            (None, None) => (self.untied, xor_count(&self.g, &o.g)),
-            (Some(m), None) => (self.untied, masked_xor_count(&self.g, &o.g, m)),
-            (None, Some(m)) => (o.untied, masked_xor_count(&self.g, &o.g, m)),
-            (Some(a), Some(b)) => (and_count(a, b), masked2_xor_count(&self.g, &o.g, a, b)),
-        };
-        both as i64 - 2 * disc as i64
+        let mut out = [0];
+        simd::run(SBlock { a: &[self], b: &[o], out: &mut out });
+        out[0]
+    }
+
+    /// The part of S that does not depend on the words visited.
+    #[inline(always)]
+    fn s_const(&self, o: &SignBits) -> i64 {
+        match (&self.t, &o.t) {
+            (_, None) => self.untied as i64,
+            (None, Some(_)) => o.untied as i64,
+            (Some(_), Some(_)) => 0,
+        }
+    }
+
+    /// Contribution of the words `w` to S.
+    #[inline(always)]
+    fn s_part(&self, o: &SignBits, w: Range<usize>) -> i64 {
+        let (gx, gy) = (&self.g[w.clone()], &o.g[w.clone()]);
+        match (&self.t, &o.t) {
+            (None, None) => -2 * xor_count(gx, gy) as i64,
+            (Some(m), None) | (None, Some(m)) => -2 * masked_xor_count(gx, gy, &m[w]) as i64,
+            (Some(a), Some(b)) => {
+                let (a, b) = (&a[w.clone()], &b[w]);
+                and_count(a, b) as i64 - 2 * masked2_xor_count(gx, gy, a, b) as i64
+            }
+        }
+    }
+}
+
+/// S for all pairs of two sets of rows (row-major). The bitsets are visited
+/// in chunks of words small enough for the chunks of all rows to stay in
+/// the first-level cache.
+pub struct SBlock<'a> {
+    /// Left rows.
+    pub a: &'a [&'a SignBits],
+    /// Right rows.
+    pub b: &'a [&'a SignBits],
+    /// Output, `a.len() × b.len()`.
+    pub out: &'a mut [i64],
+}
+
+impl Kernel for SBlock<'_> {
+    type Out = ();
+
+    #[inline(always)]
+    fn run(self) {
+        let words = self.a.first().map_or(0, |x| x.g.len());
+        for w0 in (0..words).step_by(CHUNK_WORDS) {
+            let w = w0..(w0 + CHUNK_WORDS).min(words);
+            for (x, row) in self.a.iter().zip(self.out.chunks_exact_mut(self.b.len())) {
+                for (y, s) in self.b.iter().zip(row) {
+                    let init = if w0 == 0 { x.s_const(y) } else { *s };
+                    *s = init + x.s_part(y, w.clone());
+                }
+            }
+        }
     }
 }
 

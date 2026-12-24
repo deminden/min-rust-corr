@@ -20,6 +20,7 @@ pub mod layout;
 pub mod methods;
 pub mod options;
 pub mod prep;
+mod simd;
 pub mod stats;
 
 pub use api::Correlator;

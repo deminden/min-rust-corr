@@ -193,7 +193,7 @@ impl<T: RowTransform> Engine for GramEngine<'_, T> {
         }
         let want_p = pout.is_some();
         let grid = Grid { sym, a: &self.a.state, b: &b.state, upper };
-        grid.fill(rows, out, pout, |i, j, cell, gemm| {
+        grid.fill(rows, 0..nb, out, pout, |i, j, cell, gemm| {
             let (r, n) = match cell {
                 Cell::Slow => self.slow_pair(i, j, s),
                 _ => (clamp_corr(self.t.combine(gemm, self.a.sq[i], b.sq[j])), m),
