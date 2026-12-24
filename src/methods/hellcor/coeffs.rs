@@ -8,6 +8,9 @@
 //! because removing point i only changes the radius of the points whose
 //! nearest neighbour was i (they fall back to their second nearest).
 
+use ndarray::linalg::general_mat_mul;
+use ndarray::{ArrayView2, ArrayViewMut2};
+
 /// Dense K1 × L1 matrix stored row-major.
 pub type Mat = Vec<f64>;
 
@@ -44,54 +47,46 @@ impl PairData<'_> {
     }
 }
 
-/// out += c · u vᵀ.
-#[inline]
-fn add_outer(out: &mut [f64], c: f64, u: &[f64], v: &[f64]) {
-    let l1 = v.len();
-    for (k, &uk) in u.iter().enumerate() {
-        let a = c * uk;
-        for (o, &vl) in out[k * l1..(k + 1) * l1].iter_mut().zip(v) {
-            *o += a * vl;
-        }
+/// out += c · XᵀY for row-major X (n × k1) and Y (n × l1).
+fn add_product(c: f64, x: &[f64], y: &[f64], k1: usize, l1: usize, out: &mut [f64]) {
+    let n = x.len() / k1;
+    let views = (ArrayView2::from_shape((n, k1), x), ArrayView2::from_shape((n, l1), y));
+    if let ((Ok(x), Ok(y)), Ok(mut out)) = (views, ArrayViewMut2::from_shape((k1, l1), out)) {
+        general_mat_mul(c, &x.t(), &y, 1.0, &mut out);
     }
 }
 
-/// S = Σ_i R_i φ_i.
-pub fn s_matrix(d: &PairData<'_>, s: &mut Mat) {
+/// S = Σ_i R_i φ_i, with `u` as buffer.
+pub fn s_matrix(d: &PairData<'_>, s: &mut Mat, u: &mut Vec<f64>) {
     s.clear();
     s.resize(d.k1 * d.l1, 0.0);
-    for i in 0..d.n() {
-        add_outer(s, d.r[i], d.bx(i), d.by(i));
+    u.clear();
+    for (row, r) in d.bx.chunks_exact(d.k1).zip(d.r) {
+        u.extend(row.iter().map(|b| r * b));
     }
+    add_product(1.0, u, d.by, d.k1, d.l1, s);
 }
 
 /// M = Σ_i R_i β⁽⁻ⁱ⁾ ∘ φ_i (the cross term of the MISE criterion), using
 /// M/c2 = S∘S − Σ_i R_i² (b_i∘b_i)(b_i∘b_i)ᵀ − Σ_j D_j R_{nn_j} (b_{nn_j}∘b_j)(…)ᵀ.
 pub fn mise_cross(d: &PairData<'_>, s: &[f64], c2: f64, m: &mut Mat, u: &mut Vec<f64>, v: &mut Vec<f64>) {
     m.clear();
-    m.extend(s.iter().map(|x| x * x));
-    u.resize(d.k1, 0.0);
-    v.resize(d.l1, 0.0);
+    m.extend(s.iter().map(|x| c2 * x * x));
+    u.clear();
+    v.clear();
+    let mut push = |c: f64, i: usize, j: usize| {
+        u.extend(d.bx(i).iter().zip(d.bx(j)).map(|(a, b)| c * a * b));
+        v.extend(d.by(i).iter().zip(d.by(j)).map(|(a, b)| a * b));
+    };
     for i in 0..d.n() {
-        sq(d.bx(i), d.bx(i), u);
-        sq(d.by(i), d.by(i), v);
-        add_outer(m, -d.r[i] * d.r[i], u, v);
+        push(d.r[i] * d.r[i], i, i);
         let p = d.nn[i] as usize;
         let dj = d.r[i] - d.rp[i];
         if dj != 0.0 {
-            sq(d.bx(p), d.bx(i), u);
-            sq(d.by(p), d.by(i), v);
-            add_outer(m, -dj * d.r[p], u, v);
+            push(dj * d.r[p], p, i);
         }
     }
-    m.iter_mut().for_each(|x| *x *= c2);
-}
-
-#[inline]
-fn sq(a: &[f64], b: &[f64], out: &mut [f64]) {
-    for ((o, x), y) in out.iter_mut().zip(a).zip(b) {
-        *o = x * y;
-    }
+    add_product(-c2, u, v, d.k1, d.l1, m);
 }
 
 /// Inverse neighbour lists in CSR form: points j with nn_j = i are

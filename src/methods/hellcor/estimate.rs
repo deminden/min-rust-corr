@@ -66,7 +66,7 @@ pub fn estimate(hx: &[u32], hy: &[u32], tab: &Tables, p: &HellcorParams, w: &mut
     let c1 = 2.0 * (nf - 1.0).sqrt() / nf;
     let c2 = 2.0 * (nf - 2.0).sqrt() / (nf - 1.0);
     let d = PairData { r: &w.r, rp: &w.rp, nn: &w.nb.nn, bx: &w.bx, by: &w.by, k1, l1 };
-    s_matrix(&d, &mut w.s);
+    s_matrix(&d, &mut w.s, &mut w.sel.u);
     let (kh, lh) = match p.fixed_orders {
         Some((k, l)) => (k.min(p.kmax), l.min(p.lmax)),
         None => w.sel.select(&d, &w.s, c1, c2, p.criterion),
