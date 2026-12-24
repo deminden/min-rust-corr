@@ -152,13 +152,21 @@ impl<K: PairKernel> Engine for PairEngine<'_, K> {
         for j0 in (first..nb).step_by(TILE_COLS) {
             let cols = j0..(j0 + TILE_COLS).min(nb);
             // Tiles crossing the diagonal have cells that need no evaluation.
-            let crossing = grid.sym && j0 < rows.end && rows.start < cols.end;
-            if !crossing && self.block(rows.clone(), cols.clone(), s) {
+            // The part of the diagonal inside this tile.
+            let diag = if grid.sym { rows.start.max(j0)..rows.end.min(cols.end) } else { 0..0 };
+            if (diag.is_empty() || !upper) && self.block(rows.clone(), cols.clone(), s) {
                 for (k, stats) in s.block.chunks_exact(cols.len()).enumerate() {
                     let cells = k * nb + cols.start..k * nb + cols.end;
                     out[cells.clone()].iter_mut().zip(stats).for_each(|(o, st)| *o = value(st));
                     if let Some(p) = pout.as_deref_mut() {
                         p[cells].iter_mut().zip(stats).for_each(|(p, st)| *p = self.k.pvalue(st, self.sh));
+                    }
+                }
+                for i in diag {
+                    let cell = (i - rows.start) * nb + i;
+                    out[cell] = 1.0;
+                    if let Some(p) = pout.as_deref_mut() {
+                        p[cell] = f64::NAN;
                     }
                 }
                 continue;

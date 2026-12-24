@@ -13,11 +13,12 @@
 //! the tie-aware variance estimate τ̂² of the paper (Section 2); the
 //! symmetrised variant uses the Bonferroni bound min(1, 2 min(p₁, p₂)).
 
-use crate::engine::{PairKernel, PairStat};
+use crate::engine::{PairKernel, PairStat, TILE_COLS};
 use crate::error::Result;
 use crate::options::{ChatterjeeParams, PvalueSpec};
 use crate::prep::rank::{for_each_tie_group, sort_order};
 use crate::prep::standardize::all_equal;
+use crate::simd::{self, Kernel};
 use crate::stats::normal::NormalTail;
 
 /// ξ kernel.
@@ -83,26 +84,86 @@ fn tau_hat(r: &[u32], perm: &[u32], sum_l: f64) -> f64 {
     if t2 > 0.0 && d > 0.0 { t2.sqrt() / d } else { f64::NAN }
 }
 
-/// ξ(x → y) and its one-sided p-value.
-fn xi(x: &XiRow, y: &XiRow, tail: Option<&NormalTail>) -> (f64, f64) {
-    let n = x.perm.len();
-    let mut s: u64 = 0;
-    for w in x.perm.windows(2) {
-        s += u64::from(y.r[w[1] as usize].abs_diff(y.r[w[0] as usize]));
-    }
-    let v = 1.0 - n as f64 * s as f64 / y.den;
-    let p = tail.map_or(f64::NAN, |t| t.upper((n as f64).sqrt() * v / y.tau));
+/// Σ_i |r_{i+1} − r_i| with the ranks of y visited in x order.
+fn rank_steps(x: &XiRow, y: &XiRow) -> u64 {
+    x.perm.windows(2).map(|w| u64::from(y.r[w[1] as usize].abs_diff(y.r[w[0] as usize]))).sum()
+}
+
+/// ξ(x → y) and its one-sided p-value from the sum of rank steps.
+fn xi(steps: u64, y: &XiRow, tail: Option<&NormalTail>) -> (f64, f64) {
+    let n = y.perm.len() as f64;
+    let v = 1.0 - n * steps as f64 / y.den;
+    let p = tail.map_or(f64::NAN, |t| t.upper(n.sqrt() * v / y.tau));
     (v, p)
+}
+
+/// Rank columns processed together by [`Steps`].
+const LANES: usize = TILE_COLS;
+
+/// Rank-step sums of every x row against up to [`LANES`] y rows whose ranks
+/// are interleaved, so that one pass over the x order serves all of them.
+struct Steps<'a> {
+    x: &'a [&'a XiRow],
+    /// Ranks of observation k in every y row.
+    ranks: &'a [[u16; LANES]],
+    out: &'a mut [[u32; LANES]],
+}
+
+impl Kernel for Steps<'_> {
+    type Out = ();
+
+    #[inline(always)]
+    fn run(self) {
+        for (x, out) in self.x.iter().zip(self.out) {
+            let mut sum = [0u32; LANES];
+            let mut prev = &self.ranks[x.perm[0] as usize];
+            for &k in &x.perm[1..] {
+                let cur = &self.ranks[k as usize];
+                for l in 0..LANES {
+                    sum[l] += u32::from(cur[l].abs_diff(prev[l]));
+                }
+                prev = cur;
+            }
+            *out = sum;
+        }
+    }
+}
+
+/// Per-thread buffers of the block evaluation.
+#[derive(Debug, Default)]
+pub struct XiScratch {
+    ranks: Vec<[u16; LANES]>,
+    forward: Vec<[u32; LANES]>,
+    backward: Vec<[u32; LANES]>,
+}
+
+/// Rank steps of all rows `x` against all rows `y` into `out` (one entry
+/// per x row). Requires n ≤ 65 535, so ranks fit u16 and sums (< n²) u32.
+fn steps_block(x: &[&XiRow], y: &[&XiRow], ranks: &mut Vec<[u16; LANES]>, out: &mut Vec<[u32; LANES]>) {
+    ranks.clear();
+    ranks.resize(x[0].perm.len(), [0; LANES]);
+    for (l, y) in y.iter().enumerate() {
+        ranks.iter_mut().zip(&y.r).for_each(|(k, &r)| k[l] = r as u16);
+    }
+    out.resize(x.len(), [0; LANES]);
+    simd::run(Steps { x, ranks, out });
 }
 
 impl Chatterjee {
     fn stat(&self, a: &XiRow, b: &XiRow, tail: Option<&NormalTail>) -> PairStat {
+        let back = if self.params.symmetric { rank_steps(b, a) } else { 0 };
+        self.from_steps(a, b, rank_steps(a, b), back, tail)
+    }
+
+    /// Statistic from the rank steps of both directions (`back` is only
+    /// used by the symmetrised variant).
+    fn from_steps(&self, a: &XiRow, b: &XiRow, fwd: u64, back: u64, tail: Option<&NormalTail>) -> PairStat {
         let n_eff = a.perm.len();
-        let (v, p) = xi(a, b, tail);
+        let (v, p) = xi(fwd, b, tail);
         if !self.params.symmetric {
             return PairStat { value: v, n_eff, aux: p };
         }
-        let (w, q) = xi(b, a, tail);
+        let (w, q) = xi(back, a, tail);
         PairStat { value: v.max(w), n_eff, aux: (2.0 * p.min(q)).min(1.0) }
     }
 }
@@ -111,23 +172,52 @@ impl PairKernel for Chatterjee {
     /// Normal tail when p-values are wanted.
     type Shared = Option<NormalTail>;
     type Prepared = XiRow;
-    type Scratch = ();
+    type Scratch = XiScratch;
 
     fn shared(&self, _: usize, n_rows: usize, p: &PvalueSpec) -> Result<Self::Shared> {
         Ok(p.wanted().then(|| NormalTail::new(n_rows * n_rows / 2)))
     }
 
-    fn scratch(&self, _: usize) {}
+    fn scratch(&self, _: usize) -> XiScratch {
+        XiScratch::default()
+    }
 
-    fn prepare(&self, x: &[f64], _: &Self::Shared, _: &mut ()) -> Option<XiRow> {
+    fn prepare(&self, x: &[f64], _: &Self::Shared, _: &mut XiScratch) -> Option<XiRow> {
         XiRow::new(x)
     }
 
-    fn eval(&self, a: &XiRow, b: &XiRow, sh: &Self::Shared, _: &mut ()) -> PairStat {
+    fn eval(&self, a: &XiRow, b: &XiRow, sh: &Self::Shared, _: &mut XiScratch) -> PairStat {
         self.stat(a, b, sh.as_ref())
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &Self::Shared, _: &mut ()) -> PairStat {
+    fn eval_block(
+        &self,
+        a: &[&XiRow],
+        b: &[&XiRow],
+        sh: &Self::Shared,
+        s: &mut XiScratch,
+        out: &mut [PairStat],
+    ) {
+        let fits = a[0].perm.len() <= usize::from(u16::MAX) && a.len().max(b.len()) <= LANES;
+        if fits {
+            steps_block(a, b, &mut s.ranks, &mut s.forward);
+            if self.params.symmetric {
+                steps_block(b, a, &mut s.ranks, &mut s.backward);
+            }
+        }
+        for (i, (x, row)) in a.iter().zip(out.chunks_exact_mut(b.len())).enumerate() {
+            for (j, (y, o)) in b.iter().zip(row).enumerate() {
+                *o = if fits {
+                    let back = if self.params.symmetric { s.backward[j][i] } else { 0 };
+                    self.from_steps(x, y, s.forward[i][j].into(), back.into(), sh.as_ref())
+                } else {
+                    self.stat(x, y, sh.as_ref())
+                };
+            }
+        }
+    }
+
+    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &Self::Shared, _: &mut XiScratch) -> PairStat {
         match (XiRow::new(x), XiRow::new(y)) {
             (Some(a), Some(b)) => self.stat(&a, &b, sh.as_ref()),
             _ => PairStat::nan(x.len()),
@@ -152,13 +242,13 @@ mod tests {
         let x: Vec<f64> = (0..200).map(f64::from).collect();
         let y: Vec<f64> = x.iter().map(|v| (v - 99.5) * (v - 99.5)).collect();
         let k = Chatterjee::default();
-        let st = k.eval_gathered(&x, &y, &Some(NormalTail::default()), &mut ());
+        let st = k.eval_gathered(&x, &y, &Some(NormalTail::default()), &mut XiScratch::default());
         // y is a function of x: ξ = 1 − 3/(n+1) for distinct values.
         assert!(st.value > 0.95, "{}", st.value);
         assert!(st.aux < 1e-20);
-        let back = k.eval_gathered(&y, &x, &Some(NormalTail::default()), &mut ());
+        let back = k.eval_gathered(&y, &x, &Some(NormalTail::default()), &mut XiScratch::default());
         assert!(back.value < st.value, "{} {}", back.value, st.value);
-        let diag = k.eval_gathered(&x, &x, &None, &mut ());
+        let diag = k.eval_gathered(&x, &x, &None, &mut XiScratch::default());
         assert!((diag.value - (1.0 - 3.0 / 201.0)).abs() < 1e-15);
     }
 
