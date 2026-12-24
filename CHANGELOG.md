@@ -1,25 +1,40 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-24
+
+A performance release: same methods, options and results, less time.
 
 ### Changed
 
-- Faster kernels for every method; see `docs/benchmarks.md` for the individual
-  steps. Correlations agree with 0.4.0 to ≤ 6e-14 on the benchmark data and are
-  bit-identical for most methods; results stay independent of the thread count.
-- Distance correlation of up to 160 complete observations is computed as a
-  matrix product of centred distance triangles.
+- Every method is faster. Single-thread speed-ups over 0.4.0 on an Apple M5:
+  p-values for Pearson-type methods up to 11×, Pearson with missing values 6×,
+  ξ 6×, Kendall 1.6–5.5×, distance correlation 1.2–4.8×, Hellinger 4.7×, Gaussian
+  rank 1.7–3.4×, plain Pearson / Spearman / bicor 1.2–1.4×. Details and the
+  individual steps: `docs/benchmarks.md`.
+- Correlations agree with 0.4.0 to ≤ 6e-14 on the benchmark data and are
+  bit-identical for most methods; output stays independent of the thread count.
+- Distance correlation with up to 160 complete observations and at least 32 rows
+  is a matrix product of centred distance triangles (up to 512 MiB of memory).
 - Runtime dispatch on x86-64 now also uses AVX2 (`src/simd.rs`, the only module
   with `unsafe` code).
-- Library internals: `PairKernel::prepare`/`eval_gathered` take values with
-  their sort order (`prep::rank::Sorted`); `RowTransform` gained `width`,
-  `t_obs`, `uses_order`, `transform_sorted` and `is_pearson`, `PairKernel`
-  gained `eval_block`, `Engine` gained `task_rows`.
+- Dependencies updated to the latest stable releases.
+
+### Breaking (only for custom methods built on the engine traits)
+
+- `PairKernel::prepare` and `eval_gathered` take values with their sort order
+  (`prep::rank::Sorted`), as do the ranking functions in `prep::rank`.
+- `GramEngine::new` takes a `with_p` flag; `Engine` has a new `task_rows`,
+  `PairKernel` a new `eval_block`, and `RowTransform` new `width`, `t_obs`,
+  `uses_order`, `transform_sorted` and `is_pearson` (all with defaults).
+
+`Correlator`, the command line and the Python package are unchanged.
 
 ### Fixed
 
 - t-test p-values lost digits to cancellation in ln B(a, ½) for large n
   (relative error up to 6e-11 at n = 5000, now below 5e-12).
+- The benchmark page listed hellcor times taken with a faster, non-default order
+  selection; it now shows the default.
 
 ## 0.4.0 — 2026-11-26
 

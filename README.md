@@ -25,7 +25,8 @@ observations (samples).
   `WGCNA::bicor`, `HellCor::HellCor`, `energy::dcor` and `XICOR::xicor` on
   every test dataset ([parity](docs/parity.md)).
 - **Fast and deterministic:** parallel, bit-identical for any thread count;
-  hellcor is ~120× faster than the previous release ([benchmarks](docs/benchmarks.md)).
+  3000 genes × 77 samples take 0.04 s for Pearson, Spearman or bicor and 0.08 s
+  for Kendall or ξ on two cores ([benchmarks](docs/benchmarks.md)).
 
 ## Methods
 

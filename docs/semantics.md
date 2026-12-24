@@ -21,8 +21,11 @@ Rows are variables (genes), columns are observations (samples).
 Rows without missing values always take the fast path (matrix product for
 Pearson/Spearman/Gaussian rank/bicor/ρp, prepared-once rows for
 Kendall/hellcor/ξ/dcor). Only pairs that
-touch a row with missing values take the per-pair slow path, which reuses the
-method's own row transform/kernel on the gathered observations.
+touch a row with missing values take a per-pair path, which reuses the
+method's own row transform/kernel on the gathered observations; rows are sorted
+once and each pair's order is derived from that. Pearson instead uses sums over
+masked rows, falling back to gathered values where cancellation would cost
+digits (agreement within a few 1e-15).
 
 ## Degenerate rows
 
@@ -64,7 +67,7 @@ function panics on user data and none returns a silently zero-filled matrix.
 
 | Method | Mode | Formula |
 |---|---|---|
-| Pearson, Spearman, Gaussian rank, bicor | `Analytic` | two-sided Student t, t = r√((n−2)/(1−r²)), df = n_eff − 2 (n − 2 − k with k covariates); computed as I_{1−r²}(df/2, ½). Spearman's equals R `cor.test(exact = FALSE)`. |
+| Pearson, Spearman, Gaussian rank, bicor | `Analytic` | two-sided Student t, t = r√((n−2)/(1−r²)), df = n_eff − 2 (n − 2 − k with k covariates); computed as I_{1−r²}(df/2, ½), interpolated from a table per sample size in large matrices. Spearman's equals R `cor.test(exact = FALSE)`. |
 | Kendall | `Analytic` | tie-corrected variance of S (Kendall), z = S/√var(S), two-sided normal, no continuity correction (R `cor.test(method="kendall", exact=FALSE)`). |
 | ξ | `Analytic` | one-sided, p = 1 − Φ(√n ξ / τ̂) with the tie-aware τ̂ of Chatterjee (2021, §2) (≈ √(2/5) without ties), as `XICOR::xicor(pvalue = TRUE)`. Symmetrised ξ: min(1, 2 min(p₁, p₂)). |
 | ρp, distance correlation | — | no p-values (`CorrError::Unsupported`); use a permutation test. |
@@ -111,10 +114,13 @@ restores the symmetric layouts. ξ lies in [−½ + O(1/n), 1].
 
 ## Distance correlation
 
-V-statistic dCor ∈ [0, 1] as `energy::dcor`, computed per pair in O(n log n)
-(no n × n distance matrices). It is invariant to affine maps of either row.
-Pairs are evaluated in a canonical argument order, so dcor(x, y) and
-dcor(y, x) are bit-identical.
+V-statistic dCor ∈ [0, 1] as `energy::dcor`. Matrices without missing values
+with n ≤ 160 and at least 32 rows are computed as a matrix product of centred
+distance triangles (n(n+1)/2 values per row, at most 512 MiB in total);
+everything else takes O(n log n) per pair without distance matrices. The two
+agree to rounding (~1e-13). It is invariant to affine maps of either row.
+In the O(n log n) evaluation the arguments of a pair have a canonical
+order, so dcor(x, y) and dcor(y, x) are bit-identical.
 
 ## Determinism
 

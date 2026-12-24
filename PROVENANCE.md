@@ -33,7 +33,10 @@ viewing, diffing or grepping them at any commit.
 | src/lib.rs, api.rs, api/exec.rs, api/pair.rs, compat.rs, compat/hellcor_alpha.rs | new (compat names from author-original call sites in cli/main.rs and py/lib.rs @ 83d9ee4) |
 | src/error.rs, src/options/* | new |
 | src/layout/* | new; packed-upper layout idea from author-original upper.rs @ 83d9ee4 |
-| src/engine/* | new |
+| src/engine/* | new; masked.rs (0.5): masked sums, own derivation |
+| src/simd.rs | new (0.5) |
+| src/prep/common.rs | new (0.5) |
+| src/stats/interp.rs | new (0.5): piecewise interpolation at Chebyshev nodes (textbook) |
 | src/prep/rank.rs | new; replaces author-original rank.rs and the ranker in kendall.rs @ 83d9ee4 |
 | src/prep/select.rs, standardize.rs, validity.rs | new (R type-7 quantile definition from R's `quantile` documentation) |
 | src/stats/tdist.rs, normal.rs, empirical.rs | ported from author-original pvalues.rs @ 83d9ee4, re-based on own special functions |
@@ -43,7 +46,8 @@ viewing, diffing or grepping them at any commit.
 | src/methods/covariates.rs | new (0.4): least-squares residuals via modified Gram–Schmidt (textbook) |
 | src/methods/rho.rs, src/prep/logratio.rs | clean-room (0.4): Lovell et al. (2015) PLoS Comput. Biol. 11(3); Erb & Notredame (2016) Theory Biosci. 135; Aitchison clr definition |
 | src/methods/chatterjee.rs | clean-room (0.4): Chatterjee (2021) JASA 116(536) / arXiv:1909.10140, eq. (1.2) and the variance estimator of §2 |
-| src/methods/dcor.rs | clean-room (0.4): Székely, Rizzo & Bakirov (2007) Ann. Statist. 35(6) (definition); O(n log n) idea from Huo & Székely (2016) Technometrics 58(4), implemented from the identity Σ AB = Σ ab − (2/n) Σ s t + S T/n² and a Fenwick tree (own derivation) |
+| src/methods/dcor.rs | clean-room (0.4): Székely, Rizzo & Bakirov (2007) Ann. Statist. 35(6) (definition); O(n log n) idea from Huo & Székely (2016) Technometrics 58(4), implemented from the identity Σ AB = Σ ab − (2/n) Σ s t + S T/n² and a binary tree over ranks (own derivation; a Fenwick tree until 0.4) |
+| src/methods/dcor_gram.rs | new (0.5): the definition written as a dot product of centred distance triangles |
 | src/stats/normal.rs `quantile` | clean-room (0.4): P. J. Acklam's published rational approximation to Φ⁻¹ (coefficients from his algorithm description) refined by Halley steps on Φ = erfc/2 |
 | src/methods/kendall/* | knight.rs: Knight (1966) JASA 61(314); variance.rs: Kendall, Rank Correlation Methods (tie-corrected var S); bitset.rs and popcount.rs: new (own derivation of S from pair-sign bits); mod.rs: new (replaces author-original kendall.rs and the `kendalls` crate) |
 | src/methods/bicor.rs | clean-room: Wilcox (2012) ch. 9; Langfelder & Horvath (2012) JSS 46(11) text/equations; WGCNA `bicor` help page (argument semantics of maxPOutliers, pearsonFallback) |
@@ -100,3 +104,6 @@ viewing, diffing or grepping them at any commit.
   tools/make_fixtures.R; no package source was opened. A first attempt to install XICOR through
   conda-forge downgraded the env to R 4.5.3; it was rolled back to R 4.6.2 and the packages were
   installed from CRAN instead. All pre-existing fixtures regenerated bit-identically.
+- 2026-12-24 (0.5): performance work only (see docs/benchmarks.md): own reformulations of
+  the existing algorithms and textbook numerics (Chebyshev interpolation, Stirling series
+  DLMF 5.11.1 for ln B with one large argument). No external source code consulted.

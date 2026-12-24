@@ -85,7 +85,7 @@ peak RSS.
 - D7 statrs removed (own special functions pass all accuracy tests).
 - D8 resolved: bicor maxPOutliers matches WGCNA exactly.
 - D9 resolved: hellcor default criterion = normalised LOO (matches HellCor).
-- Released on crates.io and PyPI since 0.3.0 (current: 0.4.0).
+- Released on crates.io and PyPI since 0.3.0 (current: 0.5.0).
 
 ## 0.4.0 additions
 
@@ -95,6 +95,12 @@ written from the papers listed in PROVENANCE.md and checked against R
 (`lm` residuals, `qnorm`, `energy::dcor`, `XICOR::xicor`): r within 4.8e-14
 everywhere (docs/parity.md). The engines gained asymmetric-statistic support
 for ξ; distance correlation runs in O(n log n) per pair.
+
+## 0.5.0
+
+Performance release without new methods: twenty measured steps
+(docs/benchmarks.md), mainly tabulated p-values, SIMD kernels, cache-sized
+blocks for the pairwise engine and reuse of row orders for missing values.
 
 ## Provenance log
 

@@ -4,7 +4,7 @@
 
 | Path | Contents |
 |---|---|
-| `src/` | library: `api` (Correlator), `engine` (Gram / pairwise engines), `methods`, `layout`, `prep`, `stats`, `options`, `compat` (v0.2 names) |
+| `src/` | library: `api` (Correlator), `engine` (Gram / pairwise engines), `methods`, `layout`, `prep`, `stats`, `simd` (runtime instruction dispatch), `options`, `compat` (v0.2 names) |
 | `src/bin/mincorr/` | command-line tool (`cli` feature) |
 | `python/` | Python package `mincorr` on PyPI (PyO3 + maturin; Rust crate `mincorr-py`, not published) |
 | `tests/` | integration tests, including R parity fixtures in `tests/fixtures/` |
@@ -30,7 +30,7 @@ Rust ≥ 1.88 because of the test-only dependencies (proptest, criterion).
 
 `unsafe` is denied crate-wide (`unsafe_code = "deny"`); the only exception is
 the runtime AVX2/POPCNT dispatch in `src/simd.rs`, kept to a
-few documented lines because it measurably doubles the Kendall kernel's speed.
+few documented lines; the kernels it runs are safe code.
 
 Source files stay under 300 lines (hard limit 400) and functions under 60 lines
 (`clippy::too_many_lines`, threshold in `clippy.toml`).

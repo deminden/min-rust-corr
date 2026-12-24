@@ -5,8 +5,8 @@ type: software
 authors:
   - family-names: Demin
     given-names: Denis
-version: 0.4.0
-date-released: "2026-11-26"
+version: 0.5.0
+date-released: "2026-12-24"
 license: MIT
 repository-code: "https://github.com/deminden/min-rust-corr"
 keywords:
