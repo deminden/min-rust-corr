@@ -9,6 +9,7 @@ pub mod basis;
 pub mod coeffs;
 pub mod estimate;
 pub mod eta;
+pub mod loo;
 pub mod marginal;
 pub mod neighbors;
 pub mod null;

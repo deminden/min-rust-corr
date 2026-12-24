@@ -30,13 +30,16 @@ pub struct PairData<'a> {
 }
 
 impl PairData<'_> {
-    fn n(&self) -> usize {
+    /// Number of observations.
+    pub fn n(&self) -> usize {
         self.r.len()
     }
-    fn bx(&self, i: usize) -> &[f64] {
+    /// Basis values of observation `i`, first variable.
+    pub fn bx(&self, i: usize) -> &[f64] {
         &self.bx[i * self.k1..(i + 1) * self.k1]
     }
-    fn by(&self, i: usize) -> &[f64] {
+    /// Basis values of observation `i`, second variable.
+    pub fn by(&self, i: usize) -> &[f64] {
         &self.by[i * self.l1..(i + 1) * self.l1]
     }
 }
@@ -110,16 +113,4 @@ pub fn inverse_neighbors(nn: &[u32], start: &mut Vec<u32>, list: &mut Vec<u32>) 
         list[fill[p as usize] as usize] = j as u32;
         fill[p as usize] += 1;
     }
-}
-
-/// Leave-one-out coefficients β⁽⁻ⁱ⁾ (scaled by c2) for one point.
-pub fn loo_beta(d: &PairData<'_>, s: &[f64], c2: f64, i: usize, inv: &[u32], beta: &mut Mat) {
-    beta.clear();
-    beta.extend_from_slice(s);
-    add_outer(beta, -d.r[i], d.bx(i), d.by(i));
-    for &j in inv {
-        let j = j as usize;
-        add_outer(beta, -(d.r[j] - d.rp[j]), d.bx(j), d.by(j));
-    }
-    beta.iter_mut().for_each(|x| *x *= c2);
 }

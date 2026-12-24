@@ -1,11 +1,12 @@
 //! The Hellinger-correlation estimator for one pair of half-rank vectors
 //! (Geenens & Lafaye de Micheaux 2022, §5 and Appendices B–C).
 
-use super::coeffs::{PairData, inverse_neighbors, mise_cross, s_matrix};
+use super::coeffs::{PairData, mise_cross, s_matrix};
 use super::eta::eta_from_affinity;
+use super::loo::{LooWork, normalized_table};
 use super::marginal::Tables;
 use super::neighbors::Neighbors;
-use super::select::{NormalizedWork, best, normalized_table, prefix2d};
+use super::select::{best, prefix2d};
 use crate::options::{HellcorCriterion, HellcorParams};
 
 /// Reusable buffers for one thread.
@@ -28,9 +29,7 @@ struct Selection {
     m: Vec<f64>,
     u: Vec<f64>,
     v: Vec<f64>,
-    start: Vec<u32>,
-    list: Vec<u32>,
-    norm: NormalizedWork,
+    loo: LooWork,
 }
 
 /// Estimate η̂ from half-rank indices `hx`, `hy` (same length n = tab.n).
@@ -108,8 +107,7 @@ impl Selection {
                 best(&self.u, k1, l1, |a, b| a < b)
             }
             HellcorCriterion::NormalizedLoo => {
-                inverse_neighbors(d.nn, &mut self.start, &mut self.list);
-                normalized_table(d, s, c2, &self.start, &self.list, &mut self.norm, &mut self.m);
+                normalized_table(d, s, &mut self.loo, &mut self.m);
                 best(&self.m, k1, l1, |a, b| a > b)
             }
         }
