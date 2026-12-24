@@ -4,6 +4,7 @@
 pub mod beta;
 pub mod empirical;
 pub mod gamma;
+pub mod interp;
 pub mod normal;
 pub mod special;
 pub mod tdist;

@@ -33,7 +33,7 @@ impl RowTransform for Rho {
         r.clamp(-1.0, 1.0)
     }
 
-    fn pvalue(&self, _r: f64, _n: usize) -> f64 {
-        f64::NAN
+    fn t_obs(&self, _n: usize) -> Option<usize> {
+        None
     }
 }

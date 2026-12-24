@@ -34,10 +34,15 @@ pub trait RowTransform: Sync {
         dot
     }
 
-    /// P-value of `r` from `n` observations (default: two-sided Student t,
-    /// n − 2 degrees of freedom).
+    /// Sample size entering the t test of a correlation from `n`
+    /// observations (n minus adjusted covariates); `None` without p-values.
+    fn t_obs(&self, n: usize) -> Option<usize> {
+        Some(n)
+    }
+
+    /// Two-sided Student-t p-value of `r` from `n` observations.
     fn pvalue(&self, r: f64, n: usize) -> f64 {
-        crate::stats::tdist::corr_t_pvalue(r, n)
+        self.t_obs(n).map_or(f64::NAN, |m| crate::stats::tdist::corr_t_pvalue(r, m))
     }
 }
 

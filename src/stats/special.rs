@@ -78,8 +78,8 @@ pub fn ln_gamma(x: f64) -> f64 {
     (x - 0.5) * x.ln() - x + LN_SQRT_2PI + stirling_delta(x)
 }
 
-/// ln B(a, b) for a, b > 0. Uses a cancellation-free form when both
-/// arguments are ≥ 10.
+/// ln B(a, b) for a, b > 0. Uses cancellation-free forms when an
+/// argument is ≥ 10.
 pub fn ln_beta(a: f64, b: f64) -> f64 {
     if !(a > 0.0 && b > 0.0) {
         return f64::NAN;
@@ -90,6 +90,12 @@ pub fn ln_beta(a: f64, b: f64) -> f64 {
             + stirling_delta(a)
             + stirling_delta(b)
             - stirling_delta(s)
+    } else if a >= 10.0 || b >= 10.0 {
+        // lnΓ(small) − [lnΓ(big + small) − lnΓ(big)], bracket from Stirling.
+        let (s, l) = (a.min(b), a.max(b));
+        let t = s + l;
+        let rise = (l - 0.5) * (s / l).ln_1p() + s * t.ln() - s + (stirling_delta(t) - stirling_delta(l));
+        ln_gamma(s) - rise
     } else {
         ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b)
     }
@@ -153,6 +159,17 @@ pub fn beta_inc_pair(x: f64, y: f64, a: f64, b: f64) -> (f64, f64) {
     } else {
         let v = (ln_front.exp() / b) * beta_cf(y, b, a);
         (1.0 - v, v)
+    }
+}
+
+/// x^{−a} · I_x(a, ½) with x = 1 − r², the slowly varying factor of the
+/// t-test p-value of a correlation r ∈ [0, 1).
+pub(crate) fn beta_half_scaled(r: f64, a: f64) -> f64 {
+    let (x, y) = ((1.0 - r) * (1.0 + r), r * r);
+    if x < (a + 1.0) / (a + 2.5) {
+        r * (-ln_beta(a, 0.5)).exp() / a * beta_cf(x, a, 0.5)
+    } else {
+        beta_inc_pair(x, y, a, 0.5).0 * (-a * x.ln()).exp()
     }
 }
 

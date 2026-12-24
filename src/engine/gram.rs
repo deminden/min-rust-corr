@@ -8,6 +8,7 @@ use crate::error::Result;
 use crate::options::NanPolicy;
 use crate::prep::RowStatus;
 use crate::prep::validity::{gather_common, gather_finite, to_contiguous};
+use crate::stats::tdist::CorrTTable;
 use ndarray::linalg::general_mat_mul;
 use ndarray::{Array2, ArrayView2, ArrayViewMut2, Axis, s};
 use rayon::prelude::*;
@@ -64,6 +65,7 @@ pub struct GramEngine<'a, T: RowTransform> {
     t: &'a T,
     a: GramSide<'a>,
     b: Option<GramSide<'a>>,
+    ptable: Option<CorrTTable>,
 }
 
 /// Per-thread scratch of the Gram engine.
@@ -76,9 +78,13 @@ pub struct GramScratch<S> {
 }
 
 impl<'a, T: RowTransform> GramEngine<'a, T> {
-    /// Build a symmetric (`b = None`) or cross engine.
-    pub fn new(t: &'a T, a: GramSide<'a>, b: Option<GramSide<'a>>) -> Self {
-        Self { t, a, b }
+    /// Build a symmetric (`b = None`) or cross engine; `with_p` prepares
+    /// for p-values.
+    pub fn new(t: &'a T, a: GramSide<'a>, b: Option<GramSide<'a>>, with_p: bool) -> Self {
+        let pairs = a.n_rows() * b.as_ref().map_or(a.n_rows() / 2, GramSide::n_rows);
+        let n = t.t_obs(a.data.ncols()).filter(|_| with_p);
+        let ptable = n.and_then(|n| CorrTTable::new(n, pairs));
+        Self { t, a, b, ptable }
     }
 
     fn side_b(&self) -> &GramSide<'a> {
@@ -138,13 +144,18 @@ impl<T: RowTransform> Engine for GramEngine<'_, T> {
             general_mat_mul(1.0, &lhs, &rhs.t(), 0.0, &mut ov.slice_mut(s![.., c0..]));
         }
         let want_p = pout.is_some();
+        let pvalue = |r, n| match &self.ptable {
+            _ if !want_p => f64::NAN,
+            Some(tab) if n == m => tab.pvalue(r),
+            _ => self.t.pvalue(r, n),
+        };
         let grid = Grid { sym, a: &self.a.state, b: &b.state, upper };
         grid.fill(rows, out, pout, |i, j, cell, gemm| {
             let (r, n) = match cell {
                 Cell::Slow => self.slow_pair(i, j, s),
                 _ => (clamp_corr(self.t.combine(gemm, self.a.sq[i], b.sq[j])), m),
             };
-            (r, if want_p { self.t.pvalue(r, n) } else { f64::NAN })
+            (r, pvalue(r, n))
         });
     }
 }

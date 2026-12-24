@@ -16,7 +16,6 @@ use crate::prep::RowStatus;
 use crate::prep::rank::average_ranks;
 use crate::prep::standardize::{center_unit_norm, scale_unit_norm};
 use crate::stats::normal::quantile;
-use crate::stats::tdist::corr_t_pvalue;
 
 /// What a row is replaced by before the Pearson computation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,9 +89,8 @@ impl RowTransform for Scored {
         }
     }
 
-    fn pvalue(&self, r: f64, n: usize) -> f64 {
-        let k = self.adjust.as_ref().map_or(0, Basis::rank);
-        n.checked_sub(k).map_or(f64::NAN, |m| corr_t_pvalue(r, m))
+    fn t_obs(&self, n: usize) -> Option<usize> {
+        n.checked_sub(self.adjust.as_ref().map_or(0, Basis::rank))
     }
 }
 

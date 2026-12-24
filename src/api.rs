@@ -219,7 +219,7 @@ impl<U: exec::EngineUser> MethodVisitor for Build<'_, U> {
     fn gram<T: RowTransform>(self, t: &T) -> Result<U::Out> {
         let sa = GramSide::build(t, self.a, self.policy)?;
         let sb = self.b.map(|b| GramSide::build(t, b, self.policy)).transpose()?;
-        let e = GramEngine::new(t, sa, sb);
+        let e = GramEngine::new(t, sa, sb, self.pvalues.wanted());
         self.user.run(&e, self.a.nrows(), self.pvalues.wanted())
     }
 
