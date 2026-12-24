@@ -27,6 +27,19 @@ pub fn fits(n: usize, rows: usize) -> bool {
     n >= 2 && rows.saturating_mul(words(n)).saturating_mul(16) <= BUDGET_BYTES
 }
 
+/// Copy the bits `range` of `src` to `dst` starting at bit `pos` (whose
+/// target bits must be zero).
+fn append_bits(src: &[u64], range: std::ops::Range<usize>, dst: &mut [u64], mut pos: usize) {
+    let mut from = range.start;
+    while from < range.end {
+        let len = (64 - from % 64).min(64 - pos % 64).min(range.end - from);
+        let bits = (src[from / 64] >> (from % 64)) & (u64::MAX >> (64 - len));
+        dst[pos / 64] |= bits << (pos % 64);
+        from += len;
+        pos += len;
+    }
+}
+
 /// Pair-sign bitsets of one row.
 #[derive(Debug, Clone, Default)]
 pub struct SignBits {
@@ -38,29 +51,37 @@ pub struct SignBits {
 }
 
 impl SignBits {
-    /// Build from dense integer ranks; `tied_pairs` is the row's number of
-    /// tied pairs.
-    pub fn new(ranks: &[u32], tied_pairs: u64) -> Self {
+    /// Build from dense integer ranks and the permutation sorting them;
+    /// `tied_pairs` is the row's number of tied pairs.
+    ///
+    /// Visiting observations in rank order keeps a mask of all lower-ranked
+    /// ones up to date with one bit per step, so the n − 1 − i comparisons
+    /// of observation i are a shifted copy of that mask: O(n²/64) in total.
+    pub fn new(ranks: &[u32], perm: &[u32], tied_pairs: u64) -> Self {
         let n = ranks.len();
         let w = words(n);
         let mut g = vec![0u64; w];
         let mut t = (tied_pairs > 0).then(|| vec![0u64; w]);
-        let mut p = 0usize;
-        for i in 0..n {
-            for j in i + 1..n {
-                let bit = 1u64 << (p % 64);
-                if ranks[i] > ranks[j] {
-                    g[p / 64] |= bit;
-                }
+        let (mut lower, mut differs) = (vec![0u64; n.div_ceil(64)], vec![u64::MAX; n.div_ceil(64)]);
+        for group in perm.chunk_by(|&a, &b| ranks[a as usize] == ranks[b as usize]) {
+            if t.is_some() {
+                group.iter().for_each(|&k| differs[k as usize / 64] &= !(1 << (k % 64)));
+            }
+            for i in group.iter().map(|&k| k as usize) {
+                // First pair (i, i+1) in the order (0,1), (0,2), …, (1,2), …
+                let pos = i * (2 * n - i - 1) / 2;
+                append_bits(&lower, i + 1..n, &mut g, pos);
                 if let Some(t) = t.as_mut() {
-                    if ranks[i] != ranks[j] {
-                        t[p / 64] |= bit;
-                    }
+                    append_bits(&differs, i + 1..n, t, pos);
                 }
-                p += 1;
+            }
+            for &k in group {
+                lower[k as usize / 64] |= 1 << (k % 64);
+                differs[k as usize / 64] |= 1 << (k % 64);
             }
         }
-        Self { g, t, untied: p as u64 - tied_pairs }
+        let pairs = (n * n.saturating_sub(1) / 2) as u64;
+        Self { g, t, untied: pairs - tied_pairs }
     }
 
     /// Kendall's S between two rows of equal length.
@@ -86,15 +107,42 @@ mod tests {
         assert!(!fits(1, 10));
     }
 
+    fn bits(ranks: &[u32]) -> SignBits {
+        let mut perm: Vec<u32> = (0..ranks.len() as u32).collect();
+        perm.sort_by_key(|&k| ranks[k as usize]);
+        let ties = crate::prep::rank::TieSums::from_dense(ranks, &mut Vec::new());
+        SignBits::new(ranks, &perm, ties.pairs)
+    }
+
     #[test]
     fn s_with_and_without_ties() {
         // x = (1, 2, 3, 4), y = (1, 3, 2, 4): S = 6 − 2·1 = 4.
-        let (x, y) = (SignBits::new(&[0, 1, 2, 3], 0), SignBits::new(&[0, 2, 1, 3], 0));
+        let (x, y) = (bits(&[0, 1, 2, 3]), bits(&[0, 2, 1, 3]));
         assert_eq!(x.s(&y), 4);
         // y with a tie: (1, 1, 2, 3) → concordant 5, tied 1, S = 5.
-        let yt = SignBits::new(&[0, 0, 1, 2], 1);
+        let yt = bits(&[0, 0, 1, 2]);
         assert_eq!(x.s(&yt), 5);
         assert_eq!(yt.s(&x), 5);
         assert_eq!(yt.s(&yt), 5);
+    }
+
+    #[test]
+    fn bits_match_pairwise_comparisons() {
+        for n in [2usize, 5, 63, 64, 65, 130, 200] {
+            for distinct in [3, n as u32] {
+                let ranks: Vec<u32> =
+                    (0..n as u32).map(|i| i.wrapping_mul(2_654_435_761) % distinct).collect();
+                let b = bits(&ranks);
+                let mut p = 0;
+                for i in 0..n {
+                    for j in i + 1..n {
+                        let at = |v: &[u64]| v[p / 64] >> (p % 64) & 1 == 1;
+                        assert_eq!(at(&b.g), ranks[i] > ranks[j]);
+                        assert_eq!(b.t.as_ref().is_none_or(|t| at(t)), ranks[i] != ranks[j]);
+                        p += 1;
+                    }
+                }
+            }
+        }
     }
 }

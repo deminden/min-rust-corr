@@ -69,7 +69,7 @@ impl KendallRow {
 
     /// Switch to the bitset representation (ranks are no longer needed).
     fn into_bitsets(mut self) -> Self {
-        self.bits = Some(SignBits::new(&self.ranks, self.ties.pairs));
+        self.bits = Some(SignBits::new(&self.ranks, &self.perm, self.ties.pairs));
         self.perm = Vec::new();
         self.ranks = Vec::new();
         self
