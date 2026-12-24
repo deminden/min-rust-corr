@@ -16,6 +16,7 @@ use crate::prep::RowStatus;
 use crate::prep::rank::average_ranks;
 use crate::prep::standardize::{center_unit_norm, scale_unit_norm};
 use crate::stats::normal::quantile;
+use std::collections::HashMap;
 
 /// What a row is replaced by before the Pearson computation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +34,27 @@ pub enum Scores {
 pub struct ScoreScratch {
     idx: Vec<u32>,
     buf: Vec<f64>,
+    normal: HashMap<usize, Vec<f64>>,
+}
+
+impl ScoreScratch {
+    /// Replace the average ranks in `buf` by normal scores. Average ranks
+    /// are multiples of ½, so Φ⁻¹ is evaluated once per half-rank and
+    /// sample size (tables are filled on demand; NaN marks empty entries).
+    fn normal_scores(&mut self) {
+        let n = self.buf.len();
+        if self.normal.len() >= 64 && !self.normal.contains_key(&n) {
+            self.normal.clear();
+        }
+        let table = self.normal.entry(n).or_insert_with(|| vec![f64::NAN; 2 * n + 1]);
+        for r in &mut self.buf {
+            let q = &mut table[(2.0 * *r) as usize];
+            if q.is_nan() {
+                *q = quantile(*r / (n as f64 + 1.0));
+            }
+            *r = *q;
+        }
+    }
 }
 
 impl Scores {
@@ -44,8 +66,7 @@ impl Scores {
         s.buf.resize(x.len(), 0.0);
         average_ranks(x, &mut s.idx, &mut s.buf);
         if self == Scores::NormalScores {
-            let d = x.len() as f64 + 1.0;
-            s.buf.iter_mut().for_each(|r| *r = quantile(*r / d));
+            s.normal_scores();
         }
         &s.buf
     }
