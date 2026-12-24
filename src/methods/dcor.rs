@@ -9,7 +9,7 @@
 //! Every pair costs O(n log n) (Huo & Székely 2016, Technometrics 58(4)):
 //! with row sums s_k = Σ_l a_kl and S = Σ_k s_k,
 //! Σ A B = Σ a b − (2/n) Σ s t + S T / n², and Σ_kl a_kl b_kl is
-//! accumulated in x order with a Fenwick tree keyed by the rank of y.
+//! accumulated in x order with a binary tree over the ranks of y.
 //! Rows are standardised first (dCor is invariant to affine maps), which
 //! keeps the sums well scaled.
 
@@ -18,6 +18,7 @@ use crate::error::Result;
 use crate::options::PvalueSpec;
 use crate::prep::rank::dense_ranks;
 use crate::prep::standardize::{all_equal, mean};
+use crate::simd::{self, Kernel};
 
 /// Distance-correlation kernel.
 #[derive(Debug, Clone, Copy, Default)]
@@ -74,66 +75,82 @@ fn centred_sum(sum_ab: f64, s: &[f64], t: &[f64], sa: f64, tb: f64, n: usize) ->
     sum_ab - 2.0 / n * st + sa * tb / (n * n)
 }
 
-/// Fenwick tree of (count, Σx, Σy, Σxy) keyed by the rank of y.
+/// Sums of (1, x, y, xy) over the points seen so far, by rank of y: a
+/// binary tree over the ranks that stores, for every inner node, the sums
+/// of its left subtree. Adding a point and summing all points of lower rank
+/// follow the same leaf-to-root path, done in one loop of fixed length
+/// without data-dependent branches.
 #[derive(Debug, Default)]
-pub struct Fenwick {
-    t: Vec<[f64; 4]>,
+pub struct RankTree {
+    /// Left-subtree sums; node p has children 2p and 2p + 1, root 1.
+    left: Vec<[f64; 4]>,
 }
 
-impl Fenwick {
+impl RankTree {
     fn reset(&mut self, n: usize) {
-        self.t.clear();
-        self.t.resize(n + 1, [0.0; 4]);
+        self.left.clear();
+        self.left.resize(n.next_power_of_two(), [0.0; 4]);
     }
 
-    fn add(&mut self, rank: usize, v: [f64; 4]) {
-        let mut i = rank + 1;
-        while i < self.t.len() {
-            self.t[i].iter_mut().zip(v).for_each(|(a, b)| *a += b);
-            i += i & i.wrapping_neg();
-        }
-    }
-
-    /// Sums over entries with rank < `rank`.
-    fn below(&self, rank: usize) -> [f64; 4] {
-        let (mut acc, mut i) = ([0.0; 4], rank);
-        while i > 0 {
-            acc.iter_mut().zip(self.t[i]).for_each(|(a, b)| *a += b);
-            i -= i & i.wrapping_neg();
+    /// Sums over the points of rank < `rank`; then adds `v` at `rank`.
+    #[inline(always)]
+    fn below_then_add(&mut self, rank: usize, v: [f64; 4]) -> [f64; 4] {
+        let mut acc = [0.0; 4];
+        let mut i = rank + self.left.len();
+        while i > 1 {
+            // Right children take the left sums, left children add to them.
+            let right = (i & 1) as f64;
+            i >>= 1;
+            let node = &mut self.left[i];
+            for l in 0..4 {
+                acc[l] += right * node[l];
+                node[l] += (1.0 - right) * v[l];
+            }
         }
         acc
     }
 }
 
 /// Σ_{k,l} |x_k − x_l| |y_k − y_l| in O(n log n).
-fn sum_ab(a: &DcorRow, b: &DcorRow, f: &mut Fenwick) -> f64 {
-    f.reset(a.z.len());
-    let mut all = [0.0; 4];
-    let mut acc = 0.0;
-    for &k in &a.perm {
-        let k = k as usize;
-        let (x, y, r) = (a.z[k], b.z[k], b.rank[k] as usize);
-        // Earlier points have x_j ≤ x; split them by y_j < y or not.
-        let lo = f.below(r);
-        let term = |c: [f64; 4]| x * y * c[0] - x * c[2] - y * c[1] + c[3];
-        let low = term(lo);
-        let high = term(all) - low;
-        acc += low - high;
-        let v = [1.0, x, y, x * y];
-        f.add(r, v);
-        all.iter_mut().zip(v).for_each(|(s, d)| *s += d);
+struct SumAb<'a> {
+    a: &'a DcorRow,
+    b: &'a DcorRow,
+    tree: &'a mut RankTree,
+}
+
+impl Kernel for SumAb<'_> {
+    type Out = f64;
+
+    #[inline(always)]
+    fn run(self) -> f64 {
+        let (a, b) = (self.a, self.b);
+        self.tree.reset(a.z.len());
+        let mut all = [0.0; 4];
+        let mut acc = 0.0;
+        for &k in &a.perm {
+            let k = k as usize;
+            let (x, y) = (a.z[k], b.z[k]);
+            let v = [1.0, x, y, x * y];
+            // Earlier points have x_j ≤ x; split them by y_j < y or not.
+            let lo = self.tree.below_then_add(b.rank[k] as usize, v);
+            let term = |c: [f64; 4]| x * y * c[0] - x * c[2] - y * c[1] + c[3];
+            let low = term(lo);
+            let high = term(all) - low;
+            acc += low - high;
+            all.iter_mut().zip(v).for_each(|(s, d)| *s += d);
+        }
+        2.0 * acc
     }
-    2.0 * acc
 }
 
 impl DistanceCorrelation {
-    fn stat(a: &DcorRow, b: &DcorRow, f: &mut Fenwick) -> PairStat {
+    fn stat(a: &DcorRow, b: &DcorRow, f: &mut RankTree) -> PairStat {
         // Canonical argument order: (x, y) and (y, x) give identical bits.
         let key = |r: &DcorRow| (r.ss.to_bits(), r.total.to_bits());
         let swap = key(a).cmp(&key(b)).then_with(|| cmp_slices(&a.z, &b.z)).is_gt();
         let (a, b) = if swap { (b, a) } else { (a, b) };
         let n = a.z.len();
-        let ab = centred_sum(sum_ab(a, b, f), &a.s, &b.s, a.total, b.total, n);
+        let ab = centred_sum(simd::run(SumAb { a, b, tree: f }), &a.s, &b.s, a.total, b.total, n);
         let r2 = ab / (a.ss * b.ss).sqrt();
         PairStat { value: r2.max(0.0).sqrt().min(1.0), n_eff: n, aux: f64::NAN }
     }
@@ -146,25 +163,25 @@ fn cmp_slices(x: &[f64], y: &[f64]) -> std::cmp::Ordering {
 impl PairKernel for DistanceCorrelation {
     type Shared = ();
     type Prepared = DcorRow;
-    type Scratch = Fenwick;
+    type Scratch = RankTree;
 
     fn shared(&self, _: usize, _: usize, _: &PvalueSpec) -> Result<()> {
         Ok(())
     }
 
-    fn scratch(&self, _: usize) -> Fenwick {
-        Fenwick::default()
+    fn scratch(&self, _: usize) -> RankTree {
+        RankTree::default()
     }
 
-    fn prepare(&self, x: &[f64], _: &(), _: &mut Fenwick) -> Option<DcorRow> {
+    fn prepare(&self, x: &[f64], _: &(), _: &mut RankTree) -> Option<DcorRow> {
         DcorRow::new(x)
     }
 
-    fn eval(&self, a: &DcorRow, b: &DcorRow, _: &(), f: &mut Fenwick) -> PairStat {
+    fn eval(&self, a: &DcorRow, b: &DcorRow, _: &(), f: &mut RankTree) -> PairStat {
         Self::stat(a, b, f)
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], _: &(), f: &mut Fenwick) -> PairStat {
+    fn eval_gathered(&self, x: &[f64], y: &[f64], _: &(), f: &mut RankTree) -> PairStat {
         match (DcorRow::new(x), DcorRow::new(y)) {
             (Some(a), Some(b)) => Self::stat(&a, &b, f),
             _ => PairStat::nan(x.len()),
@@ -203,9 +220,9 @@ mod tests {
         let x = [1.0, 3.0, 2.0, 2.0, 8.0, -1.0, 4.0, 4.0, 0.5];
         let y = [2.0, 1.0, 1.0, 5.0, 3.0, 3.0, -2.0, 7.0, 0.0];
         let (a, b) = (DcorRow::new(&x).unwrap(), DcorRow::new(&y).unwrap());
-        let got = DistanceCorrelation::stat(&a, &b, &mut Fenwick::default()).value;
+        let got = DistanceCorrelation::stat(&a, &b, &mut RankTree::default()).value;
         assert!((got - naive(&x, &y)).abs() < 1e-13, "{got} vs {}", naive(&x, &y));
-        let same = DistanceCorrelation::stat(&a, &a, &mut Fenwick::default()).value;
+        let same = DistanceCorrelation::stat(&a, &a, &mut RankTree::default()).value;
         assert!((same - 1.0).abs() < 1e-14);
     }
 }
