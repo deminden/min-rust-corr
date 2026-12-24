@@ -17,7 +17,7 @@ use crate::prep::RowStatus;
 use rayon::prelude::*;
 use std::ops::Range;
 
-/// Rows handled by one parallel task. Fixed (not derived from the thread
+/// Default number of rows handled by one parallel task. Fixed (not derived from the thread
 /// count) so results are bit-identical for any number of threads.
 pub const TASK_ROWS: usize = 16;
 
@@ -112,6 +112,10 @@ pub trait Engine: Sync {
     fn symmetric(&self) -> bool {
         true
     }
+    /// Rows per parallel task; must not depend on the thread count.
+    fn task_rows(&self) -> usize {
+        TASK_ROWS
+    }
     /// Fill rows `rows` into `out` (`rows.len() × n_cols`). With
     /// `upper_only`, only entries with column ≥ row need to be written.
     fn fill(
@@ -124,7 +128,7 @@ pub trait Engine: Sync {
     );
 }
 
-/// Fill `rows` of the output in parallel tasks of [`TASK_ROWS`] rows.
+/// Fill `rows` of the output in parallel tasks of [`Engine::task_rows`] rows.
 pub fn fill_parallel<E: Engine>(
     e: &E,
     rows: Range<usize>,
@@ -136,10 +140,11 @@ pub fn fill_parallel<E: Engine>(
     if nc == 0 || rows.is_empty() {
         return;
     }
-    let chunk = TASK_ROWS * nc;
+    let task_rows = e.task_rows();
+    let chunk = task_rows * nc;
     let start = rows.start;
     let task = |s: &mut E::Scratch, k: usize, o: &mut [f64], p: Option<&mut [f64]>| {
-        let r0 = start + k * TASK_ROWS;
+        let r0 = start + k * task_rows;
         let r1 = r0 + o.len() / nc;
         e.fill(r0..r1, o, p, upper_only, s);
     };

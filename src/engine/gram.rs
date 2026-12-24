@@ -3,7 +3,7 @@
 //! rows with missing values (which reuses the method's transform).
 
 use super::dispatch::{Cell, Grid, RowState, row_states};
-use super::{Engine, RowTransform, clamp_corr};
+use super::{Engine, RowTransform, TASK_ROWS, clamp_corr};
 use crate::error::Result;
 use crate::options::NanPolicy;
 use crate::prep::RowStatus;
@@ -122,6 +122,12 @@ impl<T: RowTransform> Engine for GramEngine<'_, T> {
 
     fn n_cols(&self) -> usize {
         self.side_b().n_rows()
+    }
+
+    /// Larger tasks for larger matrices: every task packs the right-hand
+    /// matrix once, a cost shared by the rows of the task.
+    fn task_rows(&self) -> usize {
+        (self.a.n_rows() / 32).next_multiple_of(TASK_ROWS).clamp(TASK_ROWS, 128)
     }
 
     fn fill(
