@@ -85,3 +85,56 @@ methods (incomplete-beta evaluation per pair).
 A direct O(n²) distance-matrix evaluation (as in `energy::dcor`) would need
 about n²/2 = 180 000 products per pair at n = 600, versus ~4 n log₂ n for the
 Fenwick pass.
+
+(0.4.0 figures; see the next section for the current kernels.)
+
+## Optimisation rounds after 0.4.0
+
+Each step was kept only if it saved at least 2 % of the run time of some
+correlation against the step before. Time saved, single thread, `full()` on
+synthetic data (rows × observations), old and new binaries run alternately; Apple M5
+unless marked Xeon.
+
+| # | Step | Case | Time saved |
+|---|---|---|---|
+| 1 | tabulated t-test p-values | pearson + p, 1000 × 77 | 90 % |
+| 2 | tabulated normal tail | kendall + p, 1500 × 77 | 74 % |
+| 3 | more rows per matrix-product task | pearson, 2000 × 600 | 14 % |
+| 4 | no per-cell dispatch for complete rows | pearson, 3000 × 77 | 18 % |
+| 5 | parallel recursive mirroring | rho, 2000 × 77 | 4 % (19 % on all threads) |
+| 6 | sorting packed 64-bit keys | spearman, 200 × 200, missing values | 25 % |
+| 7 | normal scores once per half-rank | gaussian_rank, 1500 × 600 | 71 % |
+| 8 | bitsets from rank-ordered masks | kendall, 500 × 600 | 40 % (Xeon) |
+| 9 | cache-sized blocks of pairs | kendall + p, 1500 × 77 | 9 % |
+| 10 | z-scores only for p-values | kendall, 1500 × 77 | 13 % |
+| 11 | AVX2 bit counting | kendall, 500 × 600 | 18 % (Xeon) |
+| 12 | 16 y rows per pass over the x order | xi, 400 × 600 | 79 % |
+| 13 | branch-free rank tree | dcor, 200 × 600 | 14 % |
+| 14 | matrix product for n ≤ 160 | dcor, 400 × 77 | 67 % |
+| 15 | order selection, 8 observations at a time | hellcor, 80 × 77 | 68 % |
+| 16 | whole-lane arithmetic in that sweep | hellcor, 80 × 77 | 21 % |
+| 17 | coefficients by matrix product | hellcor (MISE), 80 × 77 | 25 % |
+| 18 | early-stopping neighbour search | hellcor, 20 × 600 | 32 % |
+| 19 | masked sums | pearson, 400 × 200, missing values | 83 % |
+| 20 | row orders reused for every pair | spearman, 200 × 200, missing values | 47 % |
+
+All steps together (single thread, ms):
+
+| Case | M5, 0.4.0 | M5, now | Xeon, 0.4.0 | Xeon, now |
+|---|---|---|---|---|
+| pearson 3000 × 77 | 23.6 | 16.7 | 83.7 | 72.2 |
+| pearson + p 1000 × 77 | 59.4 | 5.6 | 124.6 | 19.0 |
+| pearson, 3 % missing, 400 × 200 | 88.9 | 14.2 | 152.7 | 28.1 |
+| spearman 1500 × 600 | 44.2 | 36.6 | 112.1 | 79.5 |
+| bicor 3000 × 77 | 25.5 | 18.8 | 90.6 | 73.5 |
+| gaussian_rank 1500 × 600 | 130.2 | 38.2 | 312.7 | 84.2 |
+| rho 2000 × 77 | 13.5 | 11.7 | 35.3 | 30.9 |
+| kendall 500 × 600 | 156.7 | 56.8 | 358.6 | 138.0 |
+| kendall + p 1500 × 77 | 105.7 | 19.1 | 239.6 | 65.1 |
+| xi 400 × 600 | 44.2 | 7.6 | 87.1 | 16.8 |
+| dcor 400 × 77 | 76.9 | 16.1 | 109.2 | 28.0 |
+| dcor 200 × 600 | 153.1 | 125.4 | 257.0 | 221.1 |
+| hellcor 80 × 77 | 559.0 | 119.6 | 1023.6 | 286.0 |
+
+Not improved: bicor with missing values, and Kendall for samples too large for the
+bitsets (Knight's algorithm).

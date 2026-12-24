@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Faster kernels for every method; see `docs/benchmarks.md` for the individual
+  steps. Correlations agree with 0.4.0 to ≤ 6e-14 on the benchmark data and are
+  bit-identical for most methods; results stay independent of the thread count.
+- Distance correlation of up to 160 complete observations is computed as a
+  matrix product of centred distance triangles.
+- Runtime dispatch on x86-64 now also uses AVX2 (`src/simd.rs`, the only module
+  with `unsafe` code).
+- Library internals: `PairKernel::prepare`/`eval_gathered` take values with
+  their sort order (`prep::rank::Sorted`); `RowTransform` gained `width`,
+  `t_obs`, `uses_order`, `transform_sorted` and `is_pearson`, `PairKernel`
+  gained `eval_block`, `Engine` gained `task_rows`.
+
+### Fixed
+
+- t-test p-values lost digits to cancellation in ln B(a, ½) for large n
+  (relative error up to 6e-11 at n = 5000, now below 5e-12).
+
 ## 0.4.0 — 2026-11-26
 
 ### Added

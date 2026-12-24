@@ -11,7 +11,8 @@ consulted.
 2. Marginal transform T = Q(U) with Q the Beta(α, α) quantile (α = 6 by default);
    weights √ξ(T) with ξ the Beta(α, α) density (paper, Appendix B).
 3. Nearest and second-nearest neighbour distances d₁, d₂ in the T-plane
-   (brute force, squared distances, lowest index wins ties).
+   (points visited in x order with early stopping, squared distances, lowest
+   index wins ties).
    R_i = d₁·√ξ(T1_i)·√ξ(T2_i), R'_i = d₂·√ξ(T1_i)·√ξ(T2_i).
 4. Orthonormal shifted Legendre basis b_k(u) = √(2k+1)·P_k(2u−1) via the
    three-term recurrence.
@@ -40,6 +41,9 @@ The choice of default was made by black-box comparison of outputs only.
 
 ## Complexity: O(n² + n·K·L) per pair
 
+(The n² term is the worst case of the neighbour search, which normally stops after
+a small part of the points.)
+
 With φ_i = b(U1_i) b(U2_i)ᵀ and S = Σ_j R_j φ_j:
 
 β^{(−i)} = c₂·[S − R_i φ_i − Σ_{j: nn_j = i} (R_j − R'_j) φ_j].
@@ -49,7 +53,7 @@ M = Σ_i R_i β^{(−i)} ∘ φ_i
   = c₂·[S∘S − Σ_i R_i² (b_i∘b_i)(b_i∘b_i)ᵀ − Σ_j (R_j − R'_j) R_{nn_j} (b_{nn_j}∘b_j)(b_{nn_j}∘b_j)ᵀ],
 three rank-n accumulations of (K+1)×(L+1) matrices; every candidate (K, L)
 then comes from 2-D prefix sums of M and S∘S. The normalised variant
-materialises β^{(−i)} per point, still O(n·K·L) in total because every j
+forms β^{(−i)} for eight points at a time (one per SIMD lane), still O(n·K·L) in total because every j
 appears in exactly one inverse-neighbour list.
 
 All marginal quantities depend only on the half-rank r ∈ {1, 1.5, …, n} and are

@@ -48,13 +48,14 @@ peak RSS.
    pairs twice unless `Correlator::triangle_cache` allows computing the triangle
    in memory (the CLI sets it from `--memory-limit-gb`). Both paths share the
    same engine and layout executor.
-2. Hellcor nearest neighbours are brute force for all n (no uniform grid yet);
-   fine for the target regime (n ≲ 2000), parked in docs/ideas.md.
+2. Hellcor nearest neighbours were brute force for all n; they are now searched
+   in x order with early stopping.
 3. Kendall uses pair-sign bitsets whenever they fit a 512 MiB budget and
    Knight's algorithm otherwise (0.3.1; 2000 × 600: 2.0 s on 2 threads).
    The one `unsafe` block in the crate dispatches the bitset kernel to the
    hardware POPCNT instruction at runtime (2–3× measured gain, above the
-   specification's 20 % threshold), isolated in `methods/kendall/popcount.rs`.
+   specification's 20 % threshold), isolated in `src/simd.rs`
+   (which since also selects AVX2 for other kernels).
 4. `rand` is not a dependency; `rand_chacha` (+ its `rand_core`) is used
    directly with an own unbiased bounded-integer routine.
 5. Python requires ≥ 3.9 (abi3-py39) instead of 3.8.
