@@ -26,12 +26,14 @@ pub struct LooWork {
     /// Factors of the terms subtracted from S, (k1 + l1) entries per term.
     terms: Vec<Lane>,
     col: Vec<[Lane; 2]>,
+    /// T, still split by lane.
+    table: Vec<Lane>,
 }
 
 /// Fill `table` (k1 × l1) with T.
 pub fn normalized_table(d: &PairData<'_>, s: &[f64], w: &mut LooWork, table: &mut Mat) {
-    table.clear();
-    table.resize(d.k1 * d.l1, 0.0);
+    w.table.clear();
+    w.table.resize(d.k1 * d.l1, [0.0; LANES]);
     inverse_neighbors(d.nn, &mut w.start, &mut w.list);
     let degree = |i: u32| w.start[i as usize + 1] - w.start[i as usize];
     // Groups of similar in-degree waste few lanes on absent terms.
@@ -58,14 +60,37 @@ pub fn normalized_table(d: &PairData<'_>, s: &[f64], w: &mut LooWork, table: &mu
         }
         w.col.clear();
         w.col.resize(d.l1, [[0.0; LANES]; 2]);
-        simd::run(Sweep { k1: d.k1, s, r, own: &w.own, terms: &w.terms, col: &mut w.col, table });
+        simd::run(Sweep {
+            k1: d.k1,
+            s,
+            r,
+            own: &w.own,
+            terms: &w.terms,
+            col: &mut w.col,
+            table: &mut w.table,
+        });
     }
+    table.clear();
+    table.extend(w.table.iter().map(|t| t.iter().sum::<f64>()));
 }
 
 /// Write c·b(U1_j) and b(U2_j) into one lane.
 fn put(out: &mut [Lane], lane: usize, c: f64, d: &PairData<'_>, j: usize) {
     let factors = d.bx(j).iter().map(|b| c * b).chain(d.by(j).iter().copied());
     out.iter_mut().zip(factors).for_each(|(o, v)| o[lane] = v);
+}
+
+/// Apply `f` lane by lane. Whole-lane values (rather than in-place updates
+/// of several buffers) are what the compiler reliably vectorises.
+#[inline(always)]
+fn lanes(f: impl Fn(usize) -> f64) -> Lane {
+    let mut out = [0.0; LANES];
+    let mut m = 0;
+    while m < LANES {
+        out[m] = f(m);
+        m += 1;
+    }
+    out
 }
 
 /// Contribution of one group of observations to the table.
@@ -77,7 +102,7 @@ struct Sweep<'a> {
     terms: &'a [Lane],
     /// Per column: prefix sums of ⟨β, φ⟩ and ‖β‖² over the rows so far.
     col: &'a mut [[Lane; 2]],
-    table: &'a mut [f64],
+    table: &'a mut [Lane],
 }
 
 impl Kernel for Sweep<'_> {
@@ -95,23 +120,17 @@ impl Kernel for Sweep<'_> {
                 let mut beta = [s; LANES];
                 for term in self.terms.chunks_exact(width) {
                     let (x, y) = (&term[k], &term[self.k1 + l]);
-                    for m in 0..LANES {
-                        beta[m] -= x[m] * y[m];
-                    }
+                    beta = lanes(|m| beta[m] - x[m] * y[m]);
                 }
-                let mut sum = 0.0;
-                let mut ratio = [0.0; LANES];
-                for m in 0..LANES {
-                    num[m] += beta[m] * (own_x[k][m] * own_y[l][m]);
-                    den[m] += beta[m] * beta[m];
-                    col[0][m] += num[m];
-                    col[1][m] += den[m];
-                    ratio[m] = self.r[m] * col[0][m] / col[1][m].sqrt();
-                }
-                for m in 0..LANES {
-                    sum += if col[1][m] > 0.0 { ratio[m] } else { 0.0 };
-                }
-                *t += sum;
+                let (x, y) = (&own_x[k], &own_y[l]);
+                num = lanes(|m| num[m] + beta[m] * (x[m] * y[m]));
+                den = lanes(|m| den[m] + beta[m] * beta[m]);
+                let n = lanes(|m| col[0][m] + num[m]);
+                let d = lanes(|m| col[1][m] + den[m]);
+                *col = [n, d];
+                // A zero norm has a zero numerator and contributes 0.
+
+                *t = lanes(|m| t[m] + self.r[m] * n[m] / (d[m] + f64::MIN_POSITIVE).sqrt());
             }
         }
     }
