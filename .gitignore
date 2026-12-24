@@ -41,7 +41,8 @@ Thumbs.db
 !tests/fixtures/**
 tests/fixtures/._*
 
-# Python build artefacts
+# Python build artefacts (maturin must not pack its own output directory)
+/python/dist/
 __pycache__/
 *.so
 *.egg-info/
