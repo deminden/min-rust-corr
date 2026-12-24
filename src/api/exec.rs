@@ -35,12 +35,11 @@ impl EngineUser for Full {
         let sym = e.symmetric();
         let (mut c, mut p) = alloc(n * n, with_p);
         fill_parallel(e, 0..n, &mut c, p.as_deref_mut(), sym);
-        let finish = |v: Vec<f64>| -> Result<Array2<f64>> {
-            let mut m = to_matrix(v, n, n)?;
+        let finish = |mut v: Vec<f64>| -> Result<Array2<f64>> {
             if sym {
-                mirror_upper(&mut m);
+                mirror_upper(&mut v, n);
             }
-            Ok(m)
+            to_matrix(v, n, n)
         };
         Ok(CorrOutput { corr: finish(c)?, pvalues: p.map(finish).transpose()? })
     }
