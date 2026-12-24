@@ -54,3 +54,16 @@ pub fn run<K: Kernel>(k: K) -> K::Out {
     }
     k.run()
 }
+
+/// Apply `f` lane by lane. Building whole-lane values (rather than updating
+/// several buffers in place) is what the compiler reliably vectorises.
+#[inline(always)]
+pub fn lanes<const N: usize>(f: impl Fn(usize) -> f64) -> [f64; N] {
+    let mut out = [0.0; N];
+    let mut m = 0;
+    while m < N {
+        out[m] = f(m);
+        m += 1;
+    }
+    out
+}

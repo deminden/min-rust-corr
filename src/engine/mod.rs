@@ -9,6 +9,7 @@
 
 pub mod dispatch;
 pub mod gram;
+pub mod masked;
 pub mod pairwise;
 
 use crate::error::Result;
@@ -35,6 +36,12 @@ pub trait RowTransform: Sync {
 
     /// Write the transform of `x` into `out` (length [`Self::width`]).
     fn transform(&self, x: &[f64], out: &mut [f64], s: &mut Self::Scratch) -> RowStatus;
+
+    /// Whether the statistic is the plain Pearson correlation of the rows,
+    /// so that pairs with missing values can use masked sums.
+    fn is_pearson(&self) -> bool {
+        false
+    }
 
     /// Correlation from the dot product of two transformed rows and their
     /// squared norms. The default suits unit-norm transforms (r = dot).

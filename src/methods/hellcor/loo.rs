@@ -8,7 +8,7 @@
 //! cancels in the ratio and is left out.
 
 use super::coeffs::{Mat, PairData, inverse_neighbors};
-use crate::simd::{self, Kernel};
+use crate::simd::{self, Kernel, lanes};
 
 /// Observations per group.
 const LANES: usize = 8;
@@ -78,19 +78,6 @@ pub fn normalized_table(d: &PairData<'_>, s: &[f64], w: &mut LooWork, table: &mu
 fn put(out: &mut [Lane], lane: usize, c: f64, d: &PairData<'_>, j: usize) {
     let factors = d.bx(j).iter().map(|b| c * b).chain(d.by(j).iter().copied());
     out.iter_mut().zip(factors).for_each(|(o, v)| o[lane] = v);
-}
-
-/// Apply `f` lane by lane. Whole-lane values (rather than in-place updates
-/// of several buffers) are what the compiler reliably vectorises.
-#[inline(always)]
-fn lanes(f: impl Fn(usize) -> f64) -> Lane {
-    let mut out = [0.0; LANES];
-    let mut m = 0;
-    while m < LANES {
-        out[m] = f(m);
-        m += 1;
-    }
-    out
 }
 
 /// Contribution of one group of observations to the table.

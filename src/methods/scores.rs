@@ -110,6 +110,10 @@ impl RowTransform for Scored {
         }
     }
 
+    fn is_pearson(&self) -> bool {
+        self.scores == Scores::Raw && self.adjust.is_none()
+    }
+
     fn t_obs(&self, n: usize) -> Option<usize> {
         n.checked_sub(self.adjust.as_ref().map_or(0, Basis::rank))
     }

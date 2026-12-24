@@ -3,6 +3,7 @@
 //! rows with missing values (which reuses the method's transform).
 
 use super::dispatch::{Cell, Grid, RowState, row_states};
+use super::masked::MaskedRow;
 use super::{Engine, RowTransform, TASK_ROWS, clamp_corr};
 use crate::error::Result;
 use crate::options::NanPolicy;
@@ -22,6 +23,8 @@ pub struct GramSide<'a> {
     state: Vec<RowState>,
     /// Every row is complete and non-degenerate.
     all_clean: bool,
+    /// Rows for masked sums (Pearson with missing values only).
+    masked: Vec<Option<MaskedRow>>,
 }
 
 impl<'a> GramSide<'a> {
@@ -54,7 +57,16 @@ impl<'a> GramSide<'a> {
         );
         let sq = z.rows().into_iter().map(|r| r.dot(&r)).collect();
         let all_clean = state.iter().all(|s| *s == RowState::Clean);
-        Ok(Self { data, z, sq, state, all_clean })
+        let mut side = Self { data, z, sq, state, all_clean, masked: Vec::new() };
+        if t.is_pearson() && side.state.contains(&RowState::Missing) {
+            side.prepare_masked();
+        }
+        Ok(side)
+    }
+
+    fn prepare_masked(&mut self) {
+        let rows = (0..self.data.nrows()).into_par_iter();
+        self.masked = rows.map(|i| MaskedRow::new(self.data.row(i))).collect();
     }
 
     /// Number of rows.
@@ -83,7 +95,11 @@ pub struct GramScratch<S> {
 impl<'a, T: RowTransform> GramEngine<'a, T> {
     /// Build a symmetric (`b = None`) or cross engine; `with_p` prepares
     /// for p-values.
-    pub fn new(t: &'a T, a: GramSide<'a>, b: Option<GramSide<'a>>, with_p: bool) -> Self {
+    pub fn new(t: &'a T, mut a: GramSide<'a>, mut b: Option<GramSide<'a>>, with_p: bool) -> Self {
+        // Masked sums need both sides, also when only one has missing values.
+        if let Some(b) = b.as_mut().filter(|b| b.masked.is_empty() != a.masked.is_empty()) {
+            if a.masked.is_empty() { a.prepare_masked() } else { b.prepare_masked() }
+        }
         let pairs = a.n_rows() * b.as_ref().map_or(a.n_rows() / 2, GramSide::n_rows);
         let n = t.t_obs(a.data.ncols()).filter(|_| with_p);
         let ptable = n.and_then(|n| CorrTTable::new(n, pairs));
@@ -123,6 +139,11 @@ impl<'a, T: RowTransform> GramEngine<'a, T> {
     /// Correlation and n_eff of a pair where at least one row has
     /// missing values.
     fn slow_pair(&self, i: usize, j: usize, s: &mut GramScratch<T::Scratch>) -> (f64, usize) {
+        if let (Some(Some(x)), Some(Some(y))) = (self.a.masked.get(i), self.side_b().masked.get(j)) {
+            if let Some((r, n)) = x.corr(y) {
+                return (clamp_corr(r), n);
+            }
+        }
         gather_common(self.a.data.row(i), self.side_b().data.row(j), &mut s.gx, &mut s.gy);
         let n = s.gx.len();
         s.tx.resize(self.t.width(n), 0.0);
