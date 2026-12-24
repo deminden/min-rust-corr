@@ -59,7 +59,8 @@ impl MethodVisitor for PairV<'_> {
     fn gram<T: RowTransform>(self, t: &T) -> Result<PairResult> {
         let Some((gx, gy)) = self.gather()? else { return Ok(self.nan()) };
         let n = gx.len();
-        let (mut tx, mut ty, mut s) = (vec![0.0; n], vec![0.0; n], T::Scratch::default());
+        let w = t.width(n);
+        let (mut tx, mut ty, mut s) = (vec![0.0; w], vec![0.0; w], T::Scratch::default());
         let ok = t.transform(&gx, &mut tx, &mut s) == RowStatus::Ok
             && t.transform(&gy, &mut ty, &mut s) == RowStatus::Ok;
         let corr =

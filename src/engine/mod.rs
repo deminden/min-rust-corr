@@ -28,7 +28,12 @@ pub const TILE_COLS: usize = 16;
 pub trait RowTransform: Sync {
     /// Per-thread scratch space.
     type Scratch: Default + Send;
-    /// Write the transform of `x` into `out` (same length as `x`).
+    /// Length of the transform of a row of `n` observations.
+    fn width(&self, n: usize) -> usize {
+        n
+    }
+
+    /// Write the transform of `x` into `out` (length [`Self::width`]).
     fn transform(&self, x: &[f64], out: &mut [f64], s: &mut Self::Scratch) -> RowStatus;
 
     /// Correlation from the dot product of two transformed rows and their

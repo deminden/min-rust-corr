@@ -28,16 +28,17 @@ pub struct DistanceCorrelation;
 /// distance row sums s, their total S and Σ A².
 #[derive(Debug, Clone, Default)]
 pub struct DcorRow {
-    z: Vec<f64>,
+    pub(super) z: Vec<f64>,
     perm: Vec<u32>,
     rank: Vec<u32>,
-    s: Vec<f64>,
-    total: f64,
+    pub(super) s: Vec<f64>,
+    pub(super) total: f64,
     ss: f64,
 }
 
 impl DcorRow {
-    fn new(x: &[f64]) -> Option<Self> {
+    /// `None` for a degenerate row.
+    pub(super) fn new(x: &[f64]) -> Option<Self> {
         let n = x.len();
         if n < 2 || all_equal(x) {
             return None;

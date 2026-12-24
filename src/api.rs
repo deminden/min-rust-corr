@@ -216,6 +216,13 @@ struct Build<'a, U> {
 impl<U: exec::EngineUser> MethodVisitor for Build<'_, U> {
     type Out = U::Out;
 
+    fn complete_shape(&self) -> Option<(usize, usize)> {
+        let missing = |m: ArrayView2<'_, f64>| crate::prep::validity::first_nonfinite(m).is_some();
+        let per_pair = self.policy == NanPolicy::PairwiseComplete;
+        let complete = !per_pair || !(missing(self.a) || self.b.is_some_and(missing));
+        complete.then(|| (self.a.ncols(), self.a.nrows() + self.b.map_or(0, |b| b.nrows())))
+    }
+
     fn gram<T: RowTransform>(self, t: &T) -> Result<U::Out> {
         let sa = GramSide::build(t, self.a, self.policy)?;
         let sb = self.b.map(|b| GramSide::build(t, b, self.policy)).transpose()?;

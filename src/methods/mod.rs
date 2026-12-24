@@ -5,6 +5,7 @@ pub mod bicor;
 pub mod chatterjee;
 pub mod covariates;
 pub mod dcor;
+pub mod dcor_gram;
 pub mod hellcor;
 pub mod kendall;
 pub mod rho;
@@ -20,6 +21,11 @@ use scores::{Scored, Scores};
 pub trait MethodVisitor {
     /// Output of the visit.
     type Out;
+    /// (observations, rows) of the computation when every pair is evaluated
+    /// on complete rows, letting methods choose their algorithm.
+    fn complete_shape(&self) -> Option<(usize, usize)> {
+        None
+    }
     /// Called for Gram methods.
     fn gram<T: RowTransform>(self, t: &T) -> Result<Self::Out>;
     /// Called for pairwise-kernel methods.
@@ -61,7 +67,10 @@ pub fn visit<V: MethodVisitor>(m: &Method, cov: Option<Covariates<'_>>, v: V) ->
             v.gram(&rho::Rho)
         }
         Method::Chatterjee(p) => v.pairwise(&chatterjee::Chatterjee::new(*p)),
-        Method::DistanceCorrelation => v.pairwise(&dcor::DistanceCorrelation),
+        Method::DistanceCorrelation => match v.complete_shape() {
+            Some((n, rows)) if dcor_gram::pays_off(n, rows) => v.gram(&dcor_gram::DistanceProducts),
+            _ => v.pairwise(&dcor::DistanceCorrelation),
+        },
         Method::Bicor(p) => {
             p.validate()?;
             v.gram(&bicor::Bicor::new(*p))

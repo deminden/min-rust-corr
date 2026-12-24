@@ -29,7 +29,7 @@ impl<'a> GramSide<'a> {
     pub fn build<T: RowTransform>(t: &T, data: ArrayView2<'a, f64>, policy: NanPolicy) -> Result<Self> {
         let mut state = row_states(data, policy)?;
         let m = data.ncols();
-        let mut z = Array2::<f64>::zeros((data.nrows(), m));
+        let mut z = Array2::<f64>::zeros((data.nrows(), t.width(m)));
         z.axis_iter_mut(Axis(0)).into_par_iter().zip(state.par_iter_mut()).enumerate().for_each_init(
             || (T::Scratch::default(), Vec::new(), Vec::new()),
             |(s, buf, tmp), (i, (mut zrow, st))| {
@@ -42,7 +42,7 @@ impl<'a> GramSide<'a> {
                     },
                     RowState::Missing => {
                         gather_finite(row, buf);
-                        tmp.resize(buf.len(), 0.0);
+                        tmp.resize(t.width(buf.len()), 0.0);
                         t.transform(buf, tmp, s) == RowStatus::Ok
                     }
                 };
@@ -125,8 +125,8 @@ impl<'a, T: RowTransform> GramEngine<'a, T> {
     fn slow_pair(&self, i: usize, j: usize, s: &mut GramScratch<T::Scratch>) -> (f64, usize) {
         gather_common(self.a.data.row(i), self.side_b().data.row(j), &mut s.gx, &mut s.gy);
         let n = s.gx.len();
-        s.tx.resize(n, 0.0);
-        s.ty.resize(n, 0.0);
+        s.tx.resize(self.t.width(n), 0.0);
+        s.ty.resize(self.t.width(n), 0.0);
         let ok = self.t.transform(&s.gx, &mut s.tx, &mut s.inner) == RowStatus::Ok
             && self.t.transform(&s.gy, &mut s.ty, &mut s.inner) == RowStatus::Ok;
         if !ok {
