@@ -13,7 +13,7 @@
 use super::covariates::Basis;
 use crate::engine::RowTransform;
 use crate::prep::RowStatus;
-use crate::prep::rank::average_ranks;
+use crate::prep::rank::{Sorted, average_ranks, sort_order};
 use crate::prep::standardize::{center_unit_norm, scale_unit_norm};
 use crate::stats::normal::quantile;
 use std::collections::HashMap;
@@ -63,12 +63,20 @@ impl Scores {
         if self == Scores::Raw {
             return x;
         }
-        s.buf.resize(x.len(), 0.0);
-        average_ranks(x, &mut s.idx, &mut s.buf);
+        let mut order = std::mem::take(&mut s.idx);
+        sort_order(x, &mut order);
+        self.fill_buf(Sorted { x, order: &order }, s);
+        s.idx = order;
+        &s.buf
+    }
+
+    /// Write rank-based scores of `x` into `s.buf`.
+    fn fill_buf(self, x: Sorted<'_>, s: &mut ScoreScratch) {
+        s.buf.resize(x.x.len(), 0.0);
+        average_ranks(x, &mut s.buf);
         if self == Scores::NormalScores {
             s.normal_scores();
         }
-        &s.buf
     }
 }
 
@@ -91,11 +99,10 @@ impl Scored {
     }
 }
 
-impl RowTransform for Scored {
-    type Scratch = ScoreScratch;
-
-    fn transform(&self, x: &[f64], out: &mut [f64], s: &mut ScoreScratch) -> RowStatus {
-        let st = center_unit_norm(self.scores.apply(x, s), out);
+impl Scored {
+    /// Centre, adjust for covariates and scale the scores `x`.
+    fn finish(&self, x: &[f64], out: &mut [f64]) -> RowStatus {
+        let st = center_unit_norm(x, out);
         match &self.adjust {
             None => st,
             Some(_) if st != RowStatus::Ok => st,
@@ -108,6 +115,26 @@ impl RowTransform for Scored {
                 scale_unit_norm(out, left > 1e-12)
             }
         }
+    }
+}
+
+impl RowTransform for Scored {
+    type Scratch = ScoreScratch;
+
+    fn transform(&self, x: &[f64], out: &mut [f64], s: &mut ScoreScratch) -> RowStatus {
+        self.finish(self.scores.apply(x, s), out)
+    }
+
+    fn uses_order(&self) -> bool {
+        self.scores != Scores::Raw
+    }
+
+    fn transform_sorted(&self, x: Sorted<'_>, out: &mut [f64], s: &mut ScoreScratch) -> RowStatus {
+        if self.scores == Scores::Raw {
+            return self.finish(x.x, out);
+        }
+        self.scores.fill_buf(x, s);
+        self.finish(&s.buf, out)
     }
 
     fn is_pearson(&self) -> bool {

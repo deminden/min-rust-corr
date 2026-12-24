@@ -15,6 +15,7 @@ pub mod pairwise;
 use crate::error::Result;
 use crate::options::PvalueSpec;
 use crate::prep::RowStatus;
+use crate::prep::rank::Sorted;
 use rayon::prelude::*;
 use std::ops::Range;
 
@@ -36,6 +37,17 @@ pub trait RowTransform: Sync {
 
     /// Write the transform of `x` into `out` (length [`Self::width`]).
     fn transform(&self, x: &[f64], out: &mut [f64], s: &mut Self::Scratch) -> RowStatus;
+
+    /// Whether the transform needs the sort order of the row.
+    fn uses_order(&self) -> bool {
+        false
+    }
+
+    /// [`Self::transform`] with the sort order already known; must be
+    /// implemented when [`Self::uses_order`] returns true.
+    fn transform_sorted(&self, x: Sorted<'_>, out: &mut [f64], s: &mut Self::Scratch) -> RowStatus {
+        self.transform(x.x, out, s)
+    }
 
     /// Whether the statistic is the plain Pearson correlation of the rows,
     /// so that pairs with missing values can use masked sums.
@@ -94,7 +106,7 @@ pub trait PairKernel: Sync {
     /// Allocate scratch for up to `n_obs` observations.
     fn scratch(&self, n_obs: usize) -> Self::Scratch;
     /// Prepare a complete (all finite) row; `None` when degenerate.
-    fn prepare(&self, x: &[f64], sh: &Self::Shared, s: &mut Self::Scratch) -> Option<Self::Prepared>;
+    fn prepare(&self, x: Sorted<'_>, sh: &Self::Shared, s: &mut Self::Scratch) -> Option<Self::Prepared>;
     /// Evaluate the kernel on two prepared rows.
     fn eval(
         &self,
@@ -121,7 +133,13 @@ pub trait PairKernel: Sync {
         }
     }
     /// Evaluate on already-gathered pairwise-complete values.
-    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &Self::Shared, s: &mut Self::Scratch) -> PairStat;
+    fn eval_gathered(
+        &self,
+        x: Sorted<'_>,
+        y: Sorted<'_>,
+        sh: &Self::Shared,
+        s: &mut Self::Scratch,
+    ) -> PairStat;
     /// P-value of a statistic.
     fn pvalue(&self, st: &PairStat, sh: &Self::Shared) -> f64;
 

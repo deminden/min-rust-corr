@@ -30,6 +30,15 @@ fn total_order_bits(v: f64) -> u64 {
     b ^ if b >> 63 == 1 { u64::MAX } else { 1 << 63 }
 }
 
+/// Finite values together with their [`sort_order`].
+#[derive(Debug, Clone, Copy)]
+pub struct Sorted<'a> {
+    /// The values, in observation order.
+    pub x: &'a [f64],
+    /// The permutation that sorts them.
+    pub order: &'a [u32],
+}
+
 /// Call `f(start, end)` for every run `idx[start..end]` of equal values
 /// (in the order produced by [`sort_order`]).
 pub fn for_each_tie_group(x: &[f64], idx: &[u32], mut f: impl FnMut(usize, usize)) {
@@ -48,8 +57,8 @@ pub fn for_each_tie_group(x: &[f64], idx: &[u32], mut f: impl FnMut(usize, usize
 
 /// Average ranks (1-based, ties share the mean of their positions), as in
 /// R's `rank(ties.method = "average")`.
-pub fn average_ranks(x: &[f64], idx: &mut Vec<u32>, out: &mut [f64]) {
-    sort_order(x, idx);
+pub fn average_ranks(v: Sorted<'_>, out: &mut [f64]) {
+    let Sorted { x, order: idx } = v;
     for_each_tie_group(x, idx, |s, e| {
         let r = (s + e + 1) as f64 / 2.0;
         for &k in &idx[s..e] {
@@ -60,8 +69,8 @@ pub fn average_ranks(x: &[f64], idx: &mut Vec<u32>, out: &mut [f64]) {
 
 /// Dense integer ranks starting at 0 (ties share a value). Returns the
 /// number of distinct values.
-pub fn dense_ranks(x: &[f64], idx: &mut Vec<u32>, out: &mut [u32]) -> u32 {
-    sort_order(x, idx);
+pub fn dense_ranks(v: Sorted<'_>, out: &mut [u32]) -> u32 {
+    let Sorted { x, order: idx } = v;
     let mut next = 0u32;
     for_each_tie_group(x, idx, |s, e| {
         for &k in &idx[s..e] {
@@ -120,10 +129,12 @@ mod tests {
         let x = [3.0, 1.0, 3.0, 2.0, 3.0];
         let mut idx = Vec::new();
         let mut r = [0.0; 5];
-        average_ranks(&x, &mut idx, &mut r);
+        sort_order(&x, &mut idx);
+        let v = Sorted { x: &x, order: &idx };
+        average_ranks(v, &mut r);
         assert_eq!(r, [4.0, 1.0, 4.0, 2.0, 4.0]);
         let mut d = [0u32; 5];
-        assert_eq!(dense_ranks(&x, &mut idx, &mut d), 3);
+        assert_eq!(dense_ranks(v, &mut d), 3);
         assert_eq!(d, [2, 0, 2, 1, 2]);
         let mut counts = Vec::new();
         let t = TieSums::from_dense(&d, &mut counts);
@@ -163,7 +174,8 @@ mod tests {
         let x = [0.0, -0.0, 1.0];
         let mut idx = Vec::new();
         let mut r = [0.0; 3];
-        average_ranks(&x, &mut idx, &mut r);
+        sort_order(&x, &mut idx);
+        average_ranks(Sorted { x: &x, order: &idx }, &mut r);
         assert_eq!(r, [1.5, 1.5, 3.0]);
     }
 }

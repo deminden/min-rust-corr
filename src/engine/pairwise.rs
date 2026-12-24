@@ -6,8 +6,10 @@ use super::dispatch::{Grid, RowState, row_states};
 use super::{Engine, PairKernel, PairStat, TILE_COLS, clamp_corr};
 use crate::error::Result;
 use crate::options::NanPolicy;
+use crate::prep::common::{Common, RowOrders};
+use crate::prep::rank::{Sorted, sort_order};
 use crate::prep::standardize::all_equal;
-use crate::prep::validity::{gather_common, gather_finite, to_contiguous};
+use crate::prep::validity::{gather_finite, to_contiguous};
 use ndarray::ArrayView2;
 use rayon::prelude::*;
 use std::ops::Range;
@@ -31,13 +33,15 @@ impl<'a, P: Send + Sync> PairSide<'a, P> {
             .par_iter_mut()
             .enumerate()
             .map_init(
-                || (k.scratch(m), Vec::new()),
-                |(s, buf), (i, st)| {
+                || (k.scratch(m), Vec::new(), Vec::new()),
+                |(s, buf, order), (i, st)| {
                     let row = data.row(i);
                     match *st {
                         RowState::Dead => None,
                         RowState::Clean => {
-                            let p = k.prepare(to_contiguous(row, buf), sh, s);
+                            let x = to_contiguous(row, buf);
+                            sort_order(x, order);
+                            let p = k.prepare(Sorted { x, order }, sh, s);
                             if p.is_none() {
                                 *st = RowState::Dead;
                             }
@@ -65,13 +69,14 @@ pub struct PairEngine<'a, K: PairKernel> {
     a: PairSide<'a, K::Prepared>,
     b: Option<PairSide<'a, K::Prepared>>,
     n_obs: usize,
+    /// Row orders of both sides, when some row has missing values.
+    orders: Option<(RowOrders, Option<RowOrders>)>,
 }
 
 /// Per-thread scratch of the pairwise engine.
 pub struct PairScratch<S> {
     inner: S,
-    gx: Vec<f64>,
-    gy: Vec<f64>,
+    common: Common,
     block: Vec<PairStat>,
 }
 
@@ -84,7 +89,10 @@ impl<'a, K: PairKernel> PairEngine<'a, K> {
         b: Option<PairSide<'a, K::Prepared>>,
     ) -> Self {
         let n_obs = a.data.ncols();
-        Self { k, sh, a, b, n_obs }
+        let missing = |s: &PairSide<'a, K::Prepared>| s.state.contains(&RowState::Missing);
+        let orders = (missing(&a) || b.as_ref().is_some_and(missing))
+            .then(|| (RowOrders::new(a.data), b.as_ref().map(|b| RowOrders::new(b.data))));
+        Self { k, sh, a, b, n_obs, orders }
     }
 
     fn side_b(&self) -> &PairSide<'a, K::Prepared> {
@@ -107,8 +115,10 @@ impl<'a, K: PairKernel> PairEngine<'a, K> {
         match (&self.a.prep[i], &b.prep[j]) {
             (Some(pa), Some(pb)) => self.k.eval(pa, pb, self.sh, &mut s.inner),
             _ => {
-                gather_common(self.a.data.row(i), b.data.row(j), &mut s.gx, &mut s.gy);
-                self.k.eval_gathered(&s.gx, &s.gy, self.sh, &mut s.inner)
+                let Some((oa, ob)) = &self.orders else { return PairStat::nan(0) };
+                s.common.gather(self.a.data.row(i), b.data.row(j));
+                let (x, y) = s.common.sorted(oa.row(i), ob.as_ref().unwrap_or(oa).row(j));
+                self.k.eval_gathered(x, y, self.sh, &mut s.inner)
             }
         }
     }
@@ -124,7 +134,7 @@ impl<K: PairKernel> Engine for PairEngine<'_, K> {
     type Scratch = PairScratch<K::Scratch>;
 
     fn scratch(&self) -> Self::Scratch {
-        PairScratch { inner: self.k.scratch(self.n_obs), gx: vec![], gy: vec![], block: vec![] }
+        PairScratch { inner: self.k.scratch(self.n_obs), common: Common::default(), block: vec![] }
     }
 
     fn n_cols(&self) -> usize {

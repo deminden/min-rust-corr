@@ -7,6 +7,7 @@ use crate::layout::PairResult;
 use crate::methods::MethodVisitor;
 use crate::options::{NanPolicy, PvalueSpec};
 use crate::prep::RowStatus;
+use crate::prep::rank::{Sorted, sort_order};
 use crate::prep::validity::gather_common;
 use ndarray::ArrayView1;
 
@@ -71,7 +72,11 @@ impl MethodVisitor for PairV<'_> {
     fn pairwise<K: PairKernel>(self, k: &K) -> Result<PairResult> {
         let Some((gx, gy)) = self.gather()? else { return Ok(self.nan()) };
         let sh = k.shared(self.x.len(), 2, &self.pvalues)?;
-        let st = k.eval_gathered(&gx, &gy, &sh, &mut k.scratch(self.x.len()));
+        let (mut ox, mut oy) = (Vec::new(), Vec::new());
+        sort_order(&gx, &mut ox);
+        sort_order(&gy, &mut oy);
+        let (x, y) = (Sorted { x: &gx, order: &ox }, Sorted { x: &gy, order: &oy });
+        let st = k.eval_gathered(x, y, &sh, &mut k.scratch(self.x.len()));
         let corr = if st.value.is_nan() { st.value } else { clamp_corr(st.value) };
         Ok(PairResult { corr, pvalue: self.pvalues.wanted().then(|| k.pvalue(&st, &sh)), n_eff: gx.len() })
     }

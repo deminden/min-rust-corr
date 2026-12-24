@@ -9,6 +9,7 @@
 use super::dcor::DcorRow;
 use crate::engine::RowTransform;
 use crate::prep::RowStatus;
+use crate::prep::rank::{Sorted, sort_order};
 
 /// Largest number of observations handled this way.
 const MAX_OBS: usize = 160;
@@ -41,14 +42,15 @@ fn sum_squares(v: &[f64]) -> f64 {
 pub struct DistanceProducts;
 
 impl RowTransform for DistanceProducts {
-    type Scratch = ();
+    type Scratch = Vec<u32>;
 
     fn width(&self, n: usize) -> usize {
         triangle(n)
     }
 
-    fn transform(&self, x: &[f64], out: &mut [f64], _: &mut ()) -> RowStatus {
-        let Some(DcorRow { z, s, total, .. }) = DcorRow::new(x) else {
+    fn transform(&self, x: &[f64], out: &mut [f64], order: &mut Vec<u32>) -> RowStatus {
+        sort_order(x, order);
+        let Some(DcorRow { z, s, total, .. }) = DcorRow::new(Sorted { x, order }) else {
             out.fill(0.0);
             return RowStatus::Degenerate;
         };

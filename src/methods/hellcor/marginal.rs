@@ -4,6 +4,7 @@
 //! density, and the Legendre basis b_k(u).
 
 use super::basis::legendre_orthonormal;
+use crate::prep::rank::{Sorted, for_each_tie_group};
 use crate::stats::beta;
 
 /// Shared marginal tables for one sample size.
@@ -48,10 +49,9 @@ impl Tables {
 }
 
 /// Half-rank indices (2r − 2) of finite values, using average ranks.
-pub fn half_ranks(x: &[f64], idx: &mut Vec<u32>, out: &mut Vec<u32>) {
-    use crate::prep::rank::{for_each_tie_group, sort_order};
+pub fn half_ranks(v: Sorted<'_>, out: &mut Vec<u32>) {
+    let Sorted { x, order: idx } = v;
     out.resize(x.len(), 0);
-    sort_order(x, idx);
     for_each_tie_group(x, idx, |s, e| {
         // average rank (s+e+1)/2 → h = s + e − 1
         let h = (s + e - 1) as u32;

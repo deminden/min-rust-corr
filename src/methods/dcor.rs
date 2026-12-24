@@ -16,7 +16,7 @@
 use crate::engine::{PairKernel, PairStat};
 use crate::error::Result;
 use crate::options::PvalueSpec;
-use crate::prep::rank::dense_ranks;
+use crate::prep::rank::{Sorted, dense_ranks};
 use crate::prep::standardize::{all_equal, mean};
 use crate::simd::{self, Kernel};
 
@@ -38,7 +38,8 @@ pub struct DcorRow {
 
 impl DcorRow {
     /// `None` for a degenerate row.
-    pub(super) fn new(x: &[f64]) -> Option<Self> {
+    pub(super) fn new(v: Sorted<'_>) -> Option<Self> {
+        let x = v.x;
         let n = x.len();
         if n < 2 || all_equal(x) {
             return None;
@@ -49,8 +50,8 @@ impl DcorRow {
             return None;
         }
         let z: Vec<f64> = x.iter().map(|v| (v - m) / sd).collect();
-        let (mut perm, mut rank) = (Vec::new(), vec![0; n]);
-        dense_ranks(&z, &mut perm, &mut rank);
+        let (perm, mut rank) = (v.order.to_vec(), vec![0; n]);
+        dense_ranks(Sorted { x: &z, order: &perm }, &mut rank);
         // s_k = Σ_l |z_k − z_l| from sorted prefix sums.
         let mut s = vec![0.0; n];
         let total_z: f64 = perm.iter().map(|&k| z[k as usize]).sum();
@@ -174,7 +175,7 @@ impl PairKernel for DistanceCorrelation {
         RankTree::default()
     }
 
-    fn prepare(&self, x: &[f64], _: &(), _: &mut RankTree) -> Option<DcorRow> {
+    fn prepare(&self, x: Sorted<'_>, _: &(), _: &mut RankTree) -> Option<DcorRow> {
         DcorRow::new(x)
     }
 
@@ -182,10 +183,10 @@ impl PairKernel for DistanceCorrelation {
         Self::stat(a, b, f)
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], _: &(), f: &mut RankTree) -> PairStat {
+    fn eval_gathered(&self, x: Sorted<'_>, y: Sorted<'_>, _: &(), f: &mut RankTree) -> PairStat {
         match (DcorRow::new(x), DcorRow::new(y)) {
             (Some(a), Some(b)) => Self::stat(&a, &b, f),
-            _ => PairStat::nan(x.len()),
+            _ => PairStat::nan(x.x.len()),
         }
     }
 
@@ -220,7 +221,12 @@ mod tests {
     fn matches_definition_with_ties() {
         let x = [1.0, 3.0, 2.0, 2.0, 8.0, -1.0, 4.0, 4.0, 0.5];
         let y = [2.0, 1.0, 1.0, 5.0, 3.0, 3.0, -2.0, 7.0, 0.0];
-        let (a, b) = (DcorRow::new(&x).unwrap(), DcorRow::new(&y).unwrap());
+        let row = |x: &[f64]| {
+            let mut order = Vec::new();
+            crate::prep::rank::sort_order(x, &mut order);
+            DcorRow::new(Sorted { x, order: &order }).unwrap()
+        };
+        let (a, b) = (row(&x), row(&y));
         let got = DistanceCorrelation::stat(&a, &b, &mut RankTree::default()).value;
         assert!((got - naive(&x, &y)).abs() < 1e-13, "{got} vs {}", naive(&x, &y));
         let same = DistanceCorrelation::stat(&a, &a, &mut RankTree::default()).value;

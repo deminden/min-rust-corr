@@ -16,7 +16,7 @@
 use crate::engine::{PairKernel, PairStat, TILE_COLS};
 use crate::error::Result;
 use crate::options::{ChatterjeeParams, PvalueSpec};
-use crate::prep::rank::{for_each_tie_group, sort_order};
+use crate::prep::rank::{Sorted, for_each_tie_group};
 use crate::prep::standardize::all_equal;
 use crate::simd::{self, Kernel};
 use crate::stats::normal::NormalTail;
@@ -45,13 +45,13 @@ pub struct XiRow {
 }
 
 impl XiRow {
-    fn new(x: &[f64]) -> Option<Self> {
+    fn new(v: Sorted<'_>) -> Option<Self> {
+        let x = v.x;
         if x.len() < 2 || all_equal(x) {
             return None;
         }
         let n = x.len();
-        let mut row = XiRow { perm: Vec::new(), r: vec![0; n], den: 0.0, tau: f64::NAN };
-        sort_order(x, &mut row.perm);
+        let mut row = XiRow { perm: v.order.to_vec(), r: vec![0; n], den: 0.0, tau: f64::NAN };
         let mut den = 0.0;
         for_each_tie_group(x, &row.perm, |s, e| {
             let l = (n - s) as f64;
@@ -182,7 +182,7 @@ impl PairKernel for Chatterjee {
         XiScratch::default()
     }
 
-    fn prepare(&self, x: &[f64], _: &Self::Shared, _: &mut XiScratch) -> Option<XiRow> {
+    fn prepare(&self, x: Sorted<'_>, _: &Self::Shared, _: &mut XiScratch) -> Option<XiRow> {
         XiRow::new(x)
     }
 
@@ -217,10 +217,10 @@ impl PairKernel for Chatterjee {
         }
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &Self::Shared, _: &mut XiScratch) -> PairStat {
+    fn eval_gathered(&self, x: Sorted<'_>, y: Sorted<'_>, sh: &Self::Shared, _: &mut XiScratch) -> PairStat {
         match (XiRow::new(x), XiRow::new(y)) {
             (Some(a), Some(b)) => self.stat(&a, &b, sh.as_ref()),
-            _ => PairStat::nan(x.len()),
+            _ => PairStat::nan(x.x.len()),
         }
     }
 
@@ -237,25 +237,34 @@ impl PairKernel for Chatterjee {
 mod tests {
     use super::*;
 
+    fn row(x: &[f64]) -> XiRow {
+        let mut order = Vec::new();
+        crate::prep::rank::sort_order(x, &mut order);
+        XiRow::new(Sorted { x, order: &order }).unwrap()
+    }
+
     #[test]
     fn perfect_function_and_independence() {
         let x: Vec<f64> = (0..200).map(f64::from).collect();
         let y: Vec<f64> = x.iter().map(|v| (v - 99.5) * (v - 99.5)).collect();
-        let k = Chatterjee::default();
-        let st = k.eval_gathered(&x, &y, &Some(NormalTail::default()), &mut XiScratch::default());
+        let eval = |x: &[f64], y: &[f64], tail: &Option<NormalTail>| {
+            let (a, b) = (row(x), row(y));
+            Chatterjee::default().stat(&a, &b, tail.as_ref())
+        };
+        let st = eval(&x, &y, &Some(NormalTail::default()));
         // y is a function of x: ξ = 1 − 3/(n+1) for distinct values.
         assert!(st.value > 0.95, "{}", st.value);
         assert!(st.aux < 1e-20);
-        let back = k.eval_gathered(&y, &x, &Some(NormalTail::default()), &mut XiScratch::default());
+        let back = eval(&y, &x, &Some(NormalTail::default()));
         assert!(back.value < st.value, "{} {}", back.value, st.value);
-        let diag = k.eval_gathered(&x, &x, &None, &mut XiScratch::default());
+        let diag = eval(&x, &x, &None);
         assert!((diag.value - (1.0 - 3.0 / 201.0)).abs() < 1e-15);
     }
 
     #[test]
     fn tau_without_ties_near_two_fifths() {
         let x: Vec<f64> = (0..2000).map(|i| f64::from((i * 7919) % 2003)).collect();
-        let row = XiRow::new(&x).unwrap();
+        let row = row(&x);
         assert!((row.tau * row.tau - 0.4).abs() < 1e-3);
     }
 }

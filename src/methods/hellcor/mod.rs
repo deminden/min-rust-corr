@@ -18,6 +18,7 @@ pub mod select;
 use crate::engine::{PairKernel, PairStat};
 use crate::error::Result;
 use crate::options::{HellcorParams, PvalueSpec};
+use crate::prep::rank::Sorted;
 use crate::prep::standardize::all_equal;
 use crate::stats::empirical::upper_tail_p;
 use estimate::{Work, estimate};
@@ -80,7 +81,6 @@ impl HellcorShared {
 #[derive(Default)]
 pub struct HellcorScratch {
     work: Work,
-    idx: Vec<u32>,
     hx: Vec<u32>,
     hy: Vec<u32>,
 }
@@ -107,12 +107,13 @@ impl PairKernel for Hellcor {
         HellcorScratch::default()
     }
 
-    fn prepare(&self, x: &[f64], _: &HellcorShared, s: &mut HellcorScratch) -> Option<Vec<u32>> {
+    fn prepare(&self, v: Sorted<'_>, _: &HellcorShared, _: &mut HellcorScratch) -> Option<Vec<u32>> {
+        let x = v.x;
         if x.len() < 2 || all_equal(x) {
             return None;
         }
         let mut h = Vec::with_capacity(x.len());
-        half_ranks(x, &mut s.idx, &mut h);
+        half_ranks(v, &mut h);
         Some(h)
     }
 
@@ -121,13 +122,19 @@ impl PairKernel for Hellcor {
         PairStat { value, n_eff: a.len(), aux: 0.0 }
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &HellcorShared, s: &mut HellcorScratch) -> PairStat {
-        let n = x.len();
-        if n < 2 || all_equal(x) || all_equal(y) {
+    fn eval_gathered(
+        &self,
+        x: Sorted<'_>,
+        y: Sorted<'_>,
+        sh: &HellcorShared,
+        s: &mut HellcorScratch,
+    ) -> PairStat {
+        let n = x.x.len();
+        if n < 2 || all_equal(x.x) || all_equal(y.x) {
             return PairStat::nan(n);
         }
-        half_ranks(x, &mut s.idx, &mut s.hx);
-        half_ranks(y, &mut s.idx, &mut s.hy);
+        half_ranks(x, &mut s.hx);
+        half_ranks(y, &mut s.hy);
         let tab = sh.tables_for(self, n);
         PairStat { value: estimate(&s.hx, &s.hy, &tab, &self.params, &mut s.work), n_eff: n, aux: 0.0 }
     }

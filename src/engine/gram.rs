@@ -8,7 +8,8 @@ use super::{Engine, RowTransform, TASK_ROWS, clamp_corr};
 use crate::error::Result;
 use crate::options::NanPolicy;
 use crate::prep::RowStatus;
-use crate::prep::validity::{gather_common, gather_finite, to_contiguous};
+use crate::prep::common::{Common, RowOrders};
+use crate::prep::validity::{gather_finite, to_contiguous};
 use crate::stats::tdist::CorrTTable;
 use ndarray::linalg::general_mat_mul;
 use ndarray::{Array2, ArrayView2, ArrayViewMut2, Axis, s};
@@ -81,13 +82,15 @@ pub struct GramEngine<'a, T: RowTransform> {
     a: GramSide<'a>,
     b: Option<GramSide<'a>>,
     ptable: Option<CorrTTable>,
+    /// Row orders of both sides, when some row has missing values and the
+    /// transform sorts.
+    orders: Option<(RowOrders, Option<RowOrders>)>,
 }
 
 /// Per-thread scratch of the Gram engine.
 pub struct GramScratch<S> {
     inner: S,
-    gx: Vec<f64>,
-    gy: Vec<f64>,
+    common: Common,
     tx: Vec<f64>,
     ty: Vec<f64>,
 }
@@ -103,7 +106,10 @@ impl<'a, T: RowTransform> GramEngine<'a, T> {
         let pairs = a.n_rows() * b.as_ref().map_or(a.n_rows() / 2, GramSide::n_rows);
         let n = t.t_obs(a.data.ncols()).filter(|_| with_p);
         let ptable = n.and_then(|n| CorrTTable::new(n, pairs));
-        Self { t, a, b, ptable }
+        let missing = |s: &GramSide<'a>| s.state.contains(&RowState::Missing);
+        let orders = (t.uses_order() && (missing(&a) || b.as_ref().is_some_and(missing)))
+            .then(|| (RowOrders::new(a.data), b.as_ref().map(|b| RowOrders::new(b.data))));
+        Self { t, a, b, ptable, orders }
     }
 
     fn side_b(&self) -> &GramSide<'a> {
@@ -144,12 +150,19 @@ impl<'a, T: RowTransform> GramEngine<'a, T> {
                 return (clamp_corr(r), n);
             }
         }
-        gather_common(self.a.data.row(i), self.side_b().data.row(j), &mut s.gx, &mut s.gy);
-        let n = s.gx.len();
+        s.common.gather(self.a.data.row(i), self.side_b().data.row(j));
+        let n = s.common.values().0.len();
         s.tx.resize(self.t.width(n), 0.0);
         s.ty.resize(self.t.width(n), 0.0);
-        let ok = self.t.transform(&s.gx, &mut s.tx, &mut s.inner) == RowStatus::Ok
-            && self.t.transform(&s.gy, &mut s.ty, &mut s.inner) == RowStatus::Ok;
+        let ok = if let Some((oa, ob)) = &self.orders {
+            let (x, y) = s.common.sorted(oa.row(i), ob.as_ref().unwrap_or(oa).row(j));
+            self.t.transform_sorted(x, &mut s.tx, &mut s.inner) == RowStatus::Ok
+                && self.t.transform_sorted(y, &mut s.ty, &mut s.inner) == RowStatus::Ok
+        } else {
+            let (x, y) = s.common.values();
+            self.t.transform(x, &mut s.tx, &mut s.inner) == RowStatus::Ok
+                && self.t.transform(y, &mut s.ty, &mut s.inner) == RowStatus::Ok
+        };
         if !ok {
             return (f64::NAN, n);
         }
@@ -167,7 +180,7 @@ impl<T: RowTransform> Engine for GramEngine<'_, T> {
     type Scratch = GramScratch<T::Scratch>;
 
     fn scratch(&self) -> Self::Scratch {
-        GramScratch { inner: T::Scratch::default(), gx: vec![], gy: vec![], tx: vec![], ty: vec![] }
+        GramScratch { inner: T::Scratch::default(), common: Common::default(), tx: vec![], ty: vec![] }
     }
 
     fn n_cols(&self) -> usize {

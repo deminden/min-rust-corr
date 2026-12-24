@@ -12,7 +12,7 @@ pub mod variance;
 use crate::engine::{PairKernel, PairStat};
 use crate::error::Result;
 use crate::options::PvalueSpec;
-use crate::prep::rank::{TieSums, dense_ranks};
+use crate::prep::rank::{Sorted, TieSums, dense_ranks, sort_order};
 use crate::prep::standardize::all_equal;
 use crate::simd;
 use crate::stats::normal::NormalTail;
@@ -45,19 +45,21 @@ pub struct KendallRow {
 
 impl KendallRow {
     /// Fill from finite values; false when degenerate (n < 2 or constant).
-    fn fill(&mut self, x: &[f64], counts: &mut Vec<u32>) -> bool {
-        if x.len() < 2 || all_equal(x) {
+    fn fill(&mut self, v: Sorted<'_>, counts: &mut Vec<u32>) -> bool {
+        if v.x.len() < 2 || all_equal(v.x) {
             return false;
         }
-        self.rank(x, counts);
+        self.rank(v, counts);
         true
     }
 
-    /// Ranks, permutation and tie sums of `x` (no degeneracy check).
-    fn rank(&mut self, x: &[f64], counts: &mut Vec<u32>) {
-        self.n = x.len();
-        self.ranks.resize(x.len(), 0);
-        dense_ranks(x, &mut self.perm, &mut self.ranks);
+    /// Ranks, permutation and tie sums (no degeneracy check).
+    fn rank(&mut self, v: Sorted<'_>, counts: &mut Vec<u32>) {
+        self.n = v.x.len();
+        self.ranks.resize(self.n, 0);
+        dense_ranks(v, &mut self.ranks);
+        self.perm.clear();
+        self.perm.extend_from_slice(v.order);
         self.ties = TieSums::from_dense(&self.ranks, counts);
     }
 
@@ -123,7 +125,7 @@ impl PairKernel for Kendall {
         KendallScratch::default()
     }
 
-    fn prepare(&self, x: &[f64], sh: &KendallShared, s: &mut KendallScratch) -> Option<KendallRow> {
+    fn prepare(&self, x: Sorted<'_>, sh: &KendallShared, s: &mut KendallScratch) -> Option<KendallRow> {
         let mut r = KendallRow::default();
         if !r.fill(x, &mut s.counts) {
             return None;
@@ -157,9 +159,15 @@ impl PairKernel for Kendall {
         }
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &KendallShared, s: &mut KendallScratch) -> PairStat {
+    fn eval_gathered(
+        &self,
+        x: Sorted<'_>,
+        y: Sorted<'_>,
+        sh: &KendallShared,
+        s: &mut KendallScratch,
+    ) -> PairStat {
         if !s.gx.fill(x, &mut s.counts) || !s.gy.fill(y, &mut s.counts) {
-            return PairStat::nan(x.len());
+            return PairStat::nan(x.x.len());
         }
         tau_b(&s.gx, &s.gy, sh.want_p, &mut s.knight)
     }
@@ -176,7 +184,10 @@ pub fn s_statistic(x: &[f64], y: &[f64]) -> Option<i64> {
     }
     // Constant rows still have a well-defined S, so no degeneracy check.
     let (mut a, mut b, mut c) = (KendallRow::default(), KendallRow::default(), Vec::new());
-    a.rank(x, &mut c);
-    b.rank(y, &mut c);
+    let mut order = Vec::new();
+    for (row, x) in [(&mut a, x), (&mut b, y)] {
+        sort_order(x, &mut order);
+        row.rank(Sorted { x, order: &order }, &mut c);
+    }
     Some(a.s(&b, &mut KnightScratch::default()))
 }
