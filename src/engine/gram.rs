@@ -20,6 +20,8 @@ pub struct GramSide<'a> {
     z: Array2<f64>,
     sq: Vec<f64>,
     state: Vec<RowState>,
+    /// Every row is complete and non-degenerate.
+    all_clean: bool,
 }
 
 impl<'a> GramSide<'a> {
@@ -51,7 +53,8 @@ impl<'a> GramSide<'a> {
             },
         );
         let sq = z.rows().into_iter().map(|r| r.dot(&r)).collect();
-        Ok(Self { data, z, sq, state })
+        let all_clean = state.iter().all(|s| *s == RowState::Clean);
+        Ok(Self { data, z, sq, state, all_clean })
     }
 
     /// Number of rows.
@@ -89,6 +92,32 @@ impl<'a, T: RowTransform> GramEngine<'a, T> {
 
     fn side_b(&self) -> &GramSide<'a> {
         self.b.as_ref().unwrap_or(&self.a)
+    }
+
+    /// Turn the dot products of row `i` with rows `j0..` into correlations
+    /// and p-values when every row is clean (no per-cell dispatch).
+    fn finish_clean_row(&self, i: usize, j0: usize, out: &mut [f64], pout: Option<&mut [f64]>) {
+        let sq_a = self.a.sq[i];
+        for (v, &sq_b) in out.iter_mut().zip(&self.side_b().sq[j0..]) {
+            *v = clamp_corr(self.t.combine(*v, sq_a, sq_b));
+        }
+        let diag = (self.b.is_none() && i >= j0).then(|| i - j0);
+        if let Some(d) = diag {
+            out[d] = 1.0;
+        }
+        if let Some(p) = pout {
+            p.iter_mut().zip(out.iter()).for_each(|(p, &r)| *p = self.pvalue(r, self.a.data.ncols()));
+            if let Some(d) = diag {
+                p[d] = f64::NAN;
+            }
+        }
+    }
+
+    fn pvalue(&self, r: f64, n: usize) -> f64 {
+        match &self.ptable {
+            Some(tab) if n == self.a.data.ncols() => tab.pvalue(r),
+            _ => self.t.pvalue(r, n),
+        }
     }
 
     /// Correlation and n_eff of a pair where at least one row has
@@ -134,7 +163,7 @@ impl<T: RowTransform> Engine for GramEngine<'_, T> {
         &self,
         rows: Range<usize>,
         out: &mut [f64],
-        pout: Option<&mut [f64]>,
+        mut pout: Option<&mut [f64]>,
         upper_only: bool,
         s: &mut Self::Scratch,
     ) {
@@ -149,19 +178,27 @@ impl<T: RowTransform> Engine for GramEngine<'_, T> {
             let rhs = b.z.slice(s![c0.., ..]);
             general_mat_mul(1.0, &lhs, &rhs.t(), 0.0, &mut ov.slice_mut(s![.., c0..]));
         }
+        if self.a.all_clean && b.all_clean {
+            for (k, i) in rows.enumerate() {
+                let j0 = if upper { i } else { 0 };
+                let cells = k * nb + j0..(k + 1) * nb;
+                self.finish_clean_row(
+                    i,
+                    j0,
+                    &mut out[cells.clone()],
+                    pout.as_deref_mut().map(|p| &mut p[cells]),
+                );
+            }
+            return;
+        }
         let want_p = pout.is_some();
-        let pvalue = |r, n| match &self.ptable {
-            _ if !want_p => f64::NAN,
-            Some(tab) if n == m => tab.pvalue(r),
-            _ => self.t.pvalue(r, n),
-        };
         let grid = Grid { sym, a: &self.a.state, b: &b.state, upper };
         grid.fill(rows, out, pout, |i, j, cell, gemm| {
             let (r, n) = match cell {
                 Cell::Slow => self.slow_pair(i, j, s),
                 _ => (clamp_corr(self.t.combine(gemm, self.a.sq[i], b.sq[j])), m),
             };
-            (r, pvalue(r, n))
+            (r, if want_p { self.pvalue(r, n) } else { f64::NAN })
         });
     }
 }
