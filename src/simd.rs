@@ -23,8 +23,13 @@ pub trait Kernel {
 mod hw {
     use super::Kernel;
 
-    // SAFETY: only called by `super::run` after `is_x86_feature_detected!`
-    // confirmed the enabled feature on this CPU; the body is safe code.
+    // SAFETY (both functions): only called by `super::run` after
+    // `is_x86_feature_detected!` confirmed the enabled features on this
+    // CPU; the bodies are safe code.
+    #[target_feature(enable = "avx2,popcnt")]
+    pub unsafe fn avx2<K: Kernel>(k: K) -> K::Out {
+        k.run()
+    }
     #[target_feature(enable = "popcnt")]
     pub unsafe fn popcnt<K: Kernel>(k: K) -> K::Out {
         k.run()
@@ -36,6 +41,11 @@ mod hw {
 pub fn run<K: Kernel>(k: K) -> K::Out {
     #[cfg(target_arch = "x86_64")]
     {
+        if std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("popcnt") {
+            // SAFETY: the features were detected just above.
+            #[allow(unsafe_code)]
+            return unsafe { hw::avx2(k) };
+        }
         if std::is_x86_feature_detected!("popcnt") {
             // SAFETY: the feature was detected just above.
             #[allow(unsafe_code)]
