@@ -6,10 +6,28 @@
 
 /// Fill `idx` with the permutation that sorts `x` ascending. Ties are
 /// ordered by original index, so the result is fully deterministic.
+///
+/// Sorts one integer per value: its order-preserving bit pattern with the
+/// lowest ⌈log₂ n⌉ bits replaced by the index. Values that differ only in
+/// those bits may come out in index order; this is detected and resolved by
+/// a full comparison sort.
 pub fn sort_order(x: &[f64], idx: &mut Vec<u32>) {
+    let low = x.len().next_power_of_two() as u64 - 1;
+    let mut keys: Vec<u64> =
+        x.iter().enumerate().map(|(i, &v)| (total_order_bits(v) & !low) | i as u64).collect();
+    keys.sort_unstable();
     idx.clear();
-    idx.extend(0..x.len() as u32);
-    idx.sort_unstable_by(|&a, &b| x[a as usize].total_cmp(&x[b as usize]).then(a.cmp(&b)));
+    idx.extend(keys.iter().map(|&k| (k & low) as u32));
+    if idx.windows(2).any(|w| x[w[0] as usize] > x[w[1] as usize]) {
+        idx.sort_unstable_by(|&a, &b| x[a as usize].total_cmp(&x[b as usize]).then(a.cmp(&b)));
+    }
+}
+
+/// Bits of `v` as an integer ordered like [`f64::total_cmp`].
+#[inline]
+fn total_order_bits(v: f64) -> u64 {
+    let b = v.to_bits();
+    b ^ if b >> 63 == 1 { u64::MAX } else { 1 << 63 }
 }
 
 /// Call `f(start, end)` for every run `idx[start..end]` of equal values
@@ -110,6 +128,33 @@ mod tests {
         let mut counts = Vec::new();
         let t = TieSums::from_dense(&d, &mut counts);
         assert_eq!(t, TieSums { pairs: 3, t3: 6, t5: 66 });
+    }
+
+    #[test]
+    fn sort_order_matches_comparison_sort() {
+        let mut s = 7u64;
+        let mut next = move || {
+            s = s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            s >> 33
+        };
+        for n in [0usize, 1, 2, 63, 64, 65, 500] {
+            for kind in 0..4 {
+                let x: Vec<f64> = (0..n)
+                    .map(|_| match kind {
+                        0 => next() as f64 - 1e9,
+                        1 => (next() % 7) as f64 - 3.0,
+                        // Neighbouring floats, equal after truncation.
+                        2 => f64::from_bits(1.0f64.to_bits() + next() % 40),
+                        _ => [0.0, -0.0, 5e-324, -5e-324, 1e308][(next() % 5) as usize],
+                    })
+                    .collect();
+                let mut want: Vec<u32> = (0..n as u32).collect();
+                want.sort_by(|&a, &b| x[a as usize].total_cmp(&x[b as usize]));
+                let mut got = Vec::new();
+                sort_order(&x, &mut got);
+                assert_eq!(got, want, "n={n} kind={kind}");
+            }
+        }
     }
 
     #[test]
