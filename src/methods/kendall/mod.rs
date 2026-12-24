@@ -28,6 +28,7 @@ pub struct Kendall;
 #[derive(Debug, Clone)]
 pub struct KendallShared {
     bitsets: bool,
+    want_p: bool,
     tail: NormalTail,
 }
 
@@ -92,16 +93,20 @@ fn all_bits<'a>(rows: &[&'a KendallRow]) -> Option<Vec<&'a SignBits>> {
     rows.iter().map(|r| r.bits.as_ref()).collect()
 }
 
-fn tau_b(a: &KendallRow, b: &KendallRow, s: &mut KnightScratch) -> PairStat {
-    tau_from_s(a, b, a.s(b, s))
+fn tau_b(a: &KendallRow, b: &KendallRow, want_p: bool, s: &mut KnightScratch) -> PairStat {
+    tau_from_s(a, b, a.s(b, s), want_p)
 }
 
-fn tau_from_s(a: &KendallRow, b: &KendallRow, sv: i64) -> PairStat {
+/// tau-b from S, with the z-score in `aux` when p-values are wanted.
+fn tau_from_s(a: &KendallRow, b: &KendallRow, sv: i64, want_p: bool) -> PairStat {
     let n = a.n;
     let n0 = (n as u64) * (n as u64 - 1) / 2;
-    let den = ((n0 - a.ties.pairs) as f64 * (n0 - b.ties.pairs) as f64).sqrt();
+    let (ua, ub) = ((n0 - a.ties.pairs) as f64, (n0 - b.ties.pairs) as f64);
+    // √(u·u) = u: no square root for rows with equal tie counts.
+    let den = if ua == ub { ua } else { (ua * ub).sqrt() };
     let value = if den > 0.0 { sv as f64 / den } else { f64::NAN };
-    PairStat { value, n_eff: n, aux: variance::z_score(sv, n, &a.ties, &b.ties) }
+    let aux = if want_p { variance::z_score(sv, n, &a.ties, &b.ties) } else { f64::NAN };
+    PairStat { value, n_eff: n, aux }
 }
 
 impl PairKernel for Kendall {
@@ -111,7 +116,7 @@ impl PairKernel for Kendall {
 
     fn shared(&self, n_obs: usize, n_rows: usize, p: &PvalueSpec) -> Result<KendallShared> {
         let tail = NormalTail::new(if p.wanted() { n_rows * n_rows / 2 } else { 0 });
-        Ok(KendallShared { bitsets: bitset::fits(n_obs, n_rows), tail })
+        Ok(KendallShared { bitsets: bitset::fits(n_obs, n_rows), want_p: p.wanted(), tail })
     }
 
     fn scratch(&self, _: usize) -> KendallScratch {
@@ -126,15 +131,15 @@ impl PairKernel for Kendall {
         Some(if sh.bitsets { r.into_bitsets() } else { r })
     }
 
-    fn eval(&self, a: &KendallRow, b: &KendallRow, _: &KendallShared, s: &mut KendallScratch) -> PairStat {
-        tau_b(a, b, &mut s.knight)
+    fn eval(&self, a: &KendallRow, b: &KendallRow, sh: &KendallShared, s: &mut KendallScratch) -> PairStat {
+        tau_b(a, b, sh.want_p, &mut s.knight)
     }
 
     fn eval_block(
         &self,
         a: &[&KendallRow],
         b: &[&KendallRow],
-        _: &KendallShared,
+        sh: &KendallShared,
         s: &mut KendallScratch,
         out: &mut [PairStat],
     ) {
@@ -143,20 +148,20 @@ impl PairKernel for Kendall {
             s.block.resize(a.len() * b.len(), 0);
             simd::run(SBlock { a: &x, b: &y, out: &mut s.block });
             for ((x, row), sv) in rows.zip(s.block.chunks_exact(b.len())) {
-                row.iter_mut().zip(b).zip(sv).for_each(|((o, y), &sv)| *o = tau_from_s(x, y, sv));
+                row.iter_mut().zip(b).zip(sv).for_each(|((o, y), &sv)| *o = tau_from_s(x, y, sv, sh.want_p));
             }
         } else {
             for (x, row) in rows {
-                row.iter_mut().zip(b).for_each(|(o, y)| *o = tau_b(x, y, &mut s.knight));
+                row.iter_mut().zip(b).for_each(|(o, y)| *o = tau_b(x, y, sh.want_p, &mut s.knight));
             }
         }
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], _: &KendallShared, s: &mut KendallScratch) -> PairStat {
+    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &KendallShared, s: &mut KendallScratch) -> PairStat {
         if !s.gx.fill(x, &mut s.counts) || !s.gy.fill(y, &mut s.counts) {
             return PairStat::nan(x.len());
         }
-        tau_b(&s.gx, &s.gy, &mut s.knight)
+        tau_b(&s.gx, &s.gy, sh.want_p, &mut s.knight)
     }
 
     fn pvalue(&self, st: &PairStat, sh: &KendallShared) -> f64 {
