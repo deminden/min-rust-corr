@@ -14,6 +14,7 @@ use crate::error::Result;
 use crate::options::PvalueSpec;
 use crate::prep::rank::{TieSums, dense_ranks};
 use crate::prep::standardize::all_equal;
+use crate::stats::normal::NormalTail;
 use bitset::SignBits;
 use knight::{KnightScratch, kendall_s};
 
@@ -21,10 +22,12 @@ use knight::{KnightScratch, kendall_s};
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Kendall;
 
-/// Shared state: whether prepared rows carry pair-sign bitsets.
-#[derive(Debug, Clone, Copy)]
+/// Shared state: whether prepared rows carry pair-sign bitsets, and the
+/// normal tail used for p-values.
+#[derive(Debug, Clone)]
 pub struct KendallShared {
     bitsets: bool,
+    tail: NormalTail,
 }
 
 /// A row prepared once: tie sums plus either pair-sign bitsets or the sort
@@ -96,8 +99,9 @@ impl PairKernel for Kendall {
     type Prepared = KendallRow;
     type Scratch = KendallScratch;
 
-    fn shared(&self, n_obs: usize, n_rows: usize, _: &PvalueSpec) -> Result<KendallShared> {
-        Ok(KendallShared { bitsets: bitset::fits(n_obs, n_rows) })
+    fn shared(&self, n_obs: usize, n_rows: usize, p: &PvalueSpec) -> Result<KendallShared> {
+        let tail = NormalTail::new(if p.wanted() { n_rows * n_rows / 2 } else { 0 });
+        Ok(KendallShared { bitsets: bitset::fits(n_obs, n_rows), tail })
     }
 
     fn scratch(&self, _: usize) -> KendallScratch {
@@ -123,8 +127,8 @@ impl PairKernel for Kendall {
         tau_b(&s.gx, &s.gy, &mut s.knight)
     }
 
-    fn pvalue(&self, st: &PairStat, _: &KendallShared) -> f64 {
-        variance::pvalue(st.aux, st.n_eff)
+    fn pvalue(&self, st: &PairStat, sh: &KendallShared) -> f64 {
+        variance::pvalue(st.aux, st.n_eff, &sh.tail)
     }
 }
 

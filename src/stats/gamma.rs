@@ -1,7 +1,9 @@
 //! erfc via the regularised incomplete gamma function Q(½, x²)
 //! (DLMF 8.7.1 power series and 8.9.2 continued fraction).
 
-use super::special::{EPS, MAX_ITER, TINY, ln_gamma};
+use std::f64::consts::PI;
+
+use super::special::{EPS, LN_SQRT_PI, MAX_ITER, TINY, ln_gamma};
 
 /// Regularised lower incomplete gamma P(a, z) by its power series.
 fn gamma_p_series(a: f64, z: f64) -> f64 {
@@ -17,7 +19,7 @@ fn gamma_p_series(a: f64, z: f64) -> f64 {
     (a * z.ln() - z - ln_gamma(a)).exp() * sum
 }
 
-/// Regularised upper incomplete gamma Q(a, z) by its continued fraction.
+/// Continued fraction h with Q(a, z) = e^{−z} z^a / Γ(a) · h.
 fn gamma_q_cf(a: f64, z: f64) -> f64 {
     // Q = e^{-z} z^a / Γ(a) · 1/(z+1−a − 1(1−a)/(z+3−a − 2(2−a)/(...)))
     let b0 = z + 1.0 - a;
@@ -42,7 +44,7 @@ fn gamma_q_cf(a: f64, z: f64) -> f64 {
             break;
         }
     }
-    (a * z.ln() - z - ln_gamma(a)).exp() * h
+    h
 }
 
 /// Complementary error function for x ≥ 0 (uses erfc(−x) = 2 − erfc(x)).
@@ -57,7 +59,17 @@ pub fn erfc(x: f64) -> f64 {
         return 1.0;
     }
     let z = x * x;
-    if z < 1.5 { 1.0 - gamma_p_series(0.5, z) } else { gamma_q_cf(0.5, z) }
+    if z < 1.5 {
+        1.0 - gamma_p_series(0.5, z)
+    } else {
+        (0.5 * z.ln() - z - LN_SQRT_PI).exp() * gamma_q_cf(0.5, z)
+    }
+}
+
+/// Scaled function e^{x²} erfc(x) for x ≥ 0, finite for every x.
+pub(crate) fn erfcx(x: f64) -> f64 {
+    let z = x * x;
+    if z < 1.5 { z.exp() * erfc(x) } else { x / PI.sqrt() * gamma_q_cf(0.5, z) }
 }
 
 #[cfg(test)]

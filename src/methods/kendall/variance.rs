@@ -6,7 +6,7 @@
 //!        + [Σt(t−1)(t−2) · Σu(u−1)(u−2)] / [9n(n−1)(n−2)]
 
 use crate::prep::rank::TieSums;
-use crate::stats::normal::two_sided_p;
+use crate::stats::normal::NormalTail;
 
 /// Variance of S for `n` observations with tie sums `tx`, `ty`.
 pub fn var_s(n: usize, tx: &TieSums, ty: &TieSums) -> f64 {
@@ -29,6 +29,6 @@ pub fn z_score(s: i64, n: usize, tx: &TieSums, ty: &TieSums) -> f64 {
 }
 
 /// Two-sided normal p-value of a z-score; NaN when n < 3.
-pub fn pvalue(z: f64, n: usize) -> f64 {
-    if n < 3 { f64::NAN } else { two_sided_p(z) }
+pub fn pvalue(z: f64, n: usize, tail: &NormalTail) -> f64 {
+    if n < 3 { f64::NAN } else { tail.two_sided(z) }
 }

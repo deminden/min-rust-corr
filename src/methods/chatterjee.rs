@@ -18,7 +18,7 @@ use crate::error::Result;
 use crate::options::{ChatterjeeParams, PvalueSpec};
 use crate::prep::rank::{for_each_tie_group, sort_order};
 use crate::prep::standardize::all_equal;
-use crate::stats::normal::upper_p;
+use crate::stats::normal::NormalTail;
 
 /// ξ kernel.
 #[derive(Debug, Clone, Copy, Default)]
@@ -84,57 +84,57 @@ fn tau_hat(r: &[u32], perm: &[u32], sum_l: f64) -> f64 {
 }
 
 /// ξ(x → y) and its one-sided p-value.
-fn xi(x: &XiRow, y: &XiRow, want_p: bool) -> (f64, f64) {
+fn xi(x: &XiRow, y: &XiRow, tail: Option<&NormalTail>) -> (f64, f64) {
     let n = x.perm.len();
     let mut s: u64 = 0;
     for w in x.perm.windows(2) {
         s += u64::from(y.r[w[1] as usize].abs_diff(y.r[w[0] as usize]));
     }
     let v = 1.0 - n as f64 * s as f64 / y.den;
-    let p = if want_p { upper_p((n as f64).sqrt() * v / y.tau) } else { f64::NAN };
+    let p = tail.map_or(f64::NAN, |t| t.upper((n as f64).sqrt() * v / y.tau));
     (v, p)
 }
 
 impl Chatterjee {
-    fn stat(&self, a: &XiRow, b: &XiRow, want_p: bool) -> PairStat {
+    fn stat(&self, a: &XiRow, b: &XiRow, tail: Option<&NormalTail>) -> PairStat {
         let n_eff = a.perm.len();
-        let (v, p) = xi(a, b, want_p);
+        let (v, p) = xi(a, b, tail);
         if !self.params.symmetric {
             return PairStat { value: v, n_eff, aux: p };
         }
-        let (w, q) = xi(b, a, want_p);
+        let (w, q) = xi(b, a, tail);
         PairStat { value: v.max(w), n_eff, aux: (2.0 * p.min(q)).min(1.0) }
     }
 }
 
 impl PairKernel for Chatterjee {
-    /// Whether p-values are wanted.
-    type Shared = bool;
+    /// Normal tail when p-values are wanted.
+    type Shared = Option<NormalTail>;
     type Prepared = XiRow;
     type Scratch = ();
 
-    fn shared(&self, _: usize, _: usize, p: &PvalueSpec) -> Result<bool> {
-        Ok(p.wanted())
+    fn shared(&self, _: usize, n_rows: usize, p: &PvalueSpec) -> Result<Self::Shared> {
+        Ok(p.wanted().then(|| NormalTail::new(n_rows * n_rows / 2)))
     }
 
     fn scratch(&self, _: usize) {}
 
-    fn prepare(&self, x: &[f64], _: &bool, _: &mut ()) -> Option<XiRow> {
+    fn prepare(&self, x: &[f64], _: &Self::Shared, _: &mut ()) -> Option<XiRow> {
         XiRow::new(x)
     }
 
-    fn eval(&self, a: &XiRow, b: &XiRow, sh: &bool, _: &mut ()) -> PairStat {
-        self.stat(a, b, *sh)
+    fn eval(&self, a: &XiRow, b: &XiRow, sh: &Self::Shared, _: &mut ()) -> PairStat {
+        self.stat(a, b, sh.as_ref())
     }
 
-    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &bool, _: &mut ()) -> PairStat {
+    fn eval_gathered(&self, x: &[f64], y: &[f64], sh: &Self::Shared, _: &mut ()) -> PairStat {
         match (XiRow::new(x), XiRow::new(y)) {
-            (Some(a), Some(b)) => self.stat(&a, &b, *sh),
+            (Some(a), Some(b)) => self.stat(&a, &b, sh.as_ref()),
             _ => PairStat::nan(x.len()),
         }
     }
 
-    fn pvalue(&self, st: &PairStat, _: &bool) -> f64 {
+    fn pvalue(&self, st: &PairStat, _: &Self::Shared) -> f64 {
         st.aux
     }
 
@@ -152,13 +152,13 @@ mod tests {
         let x: Vec<f64> = (0..200).map(f64::from).collect();
         let y: Vec<f64> = x.iter().map(|v| (v - 99.5) * (v - 99.5)).collect();
         let k = Chatterjee::default();
-        let st = k.eval_gathered(&x, &y, &true, &mut ());
+        let st = k.eval_gathered(&x, &y, &Some(NormalTail::default()), &mut ());
         // y is a function of x: ξ = 1 − 3/(n+1) for distinct values.
         assert!(st.value > 0.95, "{}", st.value);
         assert!(st.aux < 1e-20);
-        let back = k.eval_gathered(&y, &x, &true, &mut ());
+        let back = k.eval_gathered(&y, &x, &Some(NormalTail::default()), &mut ());
         assert!(back.value < st.value, "{} {}", back.value, st.value);
-        let diag = k.eval_gathered(&x, &x, &false, &mut ());
+        let diag = k.eval_gathered(&x, &x, &None, &mut ());
         assert!((diag.value - (1.0 - 3.0 / 201.0)).abs() < 1e-15);
     }
 
