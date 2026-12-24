@@ -2,7 +2,7 @@
 //! T(K, L) = Σ_i R_i ⟨β⁽⁻ⁱ⁾, φ_i⟩_{K,L} / ‖β⁽⁻ⁱ⁾‖_{K,L}
 //! for all orders at once (see [`super::coeffs`] for β⁽⁻ⁱ⁾).
 //!
-//! Observations are processed in groups of [`LANES`], one per SIMD lane:
+//! Observations are processed in groups of `LANES`, one per SIMD lane:
 //! a single sweep over (k, l) forms the coefficients of the whole group and
 //! their two-dimensional prefix sums. The common factor c2 of β⁽⁻ⁱ⁾
 //! cancels in the ratio and is left out.

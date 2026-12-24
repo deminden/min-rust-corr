@@ -152,12 +152,19 @@ fn steps_block(x: &[&XiRow], y: &[&XiRow], ranks: &mut Vec<[u16; LANES]>, out: &
 impl Chatterjee {
     fn stat(&self, a: &XiRow, b: &XiRow, tail: Option<&NormalTail>) -> PairStat {
         let back = if self.params.symmetric { rank_steps(b, a) } else { 0 };
-        self.from_steps(a, b, rank_steps(a, b), back, tail)
+        self.stat_of_steps(a, b, rank_steps(a, b), back, tail)
     }
 
     /// Statistic from the rank steps of both directions (`back` is only
     /// used by the symmetrised variant).
-    fn from_steps(&self, a: &XiRow, b: &XiRow, fwd: u64, back: u64, tail: Option<&NormalTail>) -> PairStat {
+    fn stat_of_steps(
+        &self,
+        a: &XiRow,
+        b: &XiRow,
+        fwd: u64,
+        back: u64,
+        tail: Option<&NormalTail>,
+    ) -> PairStat {
         let n_eff = a.perm.len();
         let (v, p) = xi(fwd, b, tail);
         if !self.params.symmetric {
@@ -209,7 +216,7 @@ impl PairKernel for Chatterjee {
             for (j, (y, o)) in b.iter().zip(row).enumerate() {
                 *o = if fits {
                     let back = if self.params.symmetric { s.backward[j][i] } else { 0 };
-                    self.from_steps(x, y, s.forward[i][j].into(), back.into(), sh.as_ref())
+                    self.stat_of_steps(x, y, s.forward[i][j].into(), back.into(), sh.as_ref())
                 } else {
                     self.stat(x, y, sh.as_ref())
                 };
