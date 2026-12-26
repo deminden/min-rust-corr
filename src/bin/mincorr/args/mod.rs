@@ -48,7 +48,8 @@ pub struct Cli {
     pub params: MethodArgs,
     /// Covariates for partial correlation (pearson, spearman,
     /// gaussian_rank): a table with one row per covariate and the input's
-    /// sample names as columns (matched by name).
+    /// sample names as columns. Each input sample name must appear
+    /// exactly once in this file, in any order.
     #[arg(long)]
     pub covariates: Option<PathBuf>,
 }

@@ -192,11 +192,30 @@ fn csv_and_gzip_input_and_stdout() {
 }
 
 #[test]
+fn ambiguous_covariate_columns_fail_before_writing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = "id\tA\tB\tC\tD\tE\tF\nx\t3\t3\t4\t4\t4\t0\ny\t0\t2\t2\t2\t1\t3\n";
+    std::fs::write(dir.path().join("input.tsv"), input).unwrap();
+    let out = dir.path().join("result.tsv");
+    std::fs::write(&out, "previous result").unwrap();
+    for values in ["4\t0", "0\t4"] {
+        let cov = format!("id\tA\tA\tB\tC\tD\tE\tF\nz\t{values}\t1\t0\t0\t0\t3\n");
+        std::fs::write(dir.path().join("cov.tsv"), cov).unwrap();
+        cmd(dir.path())
+            .args(["input.tsv", "pearson", "--covariates", "cov.tsv", "--format", "tsv", "-o", "result.tsv"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains("sample 'A' appears more than once in the covariate file"));
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "previous result");
+    }
+}
+
+#[test]
 fn covariates_xi_edges_and_rho() {
     let (dir, input) = setup();
     let cov = dir.path().join("cov.tsv");
-    // Columns in another order than the input: matched by sample name.
-    std::fs::write(&cov, "id\ts3\ts1\ts2\ts5\ts4\nage\t30\t10\t20\t50\t45\n").unwrap();
+    // Match by name in any order. Unused columns need no disambiguation.
+    std::fs::write(&cov, "id\ts3\ts1\ts2\ts5\ts4\tother\tother\nage\t30\t10\t20\t50\t45\t2\t3\n").unwrap();
     cmd(dir.path())
         .args([input.to_str().unwrap(), "pearson", "--nan-policy", "propagate", "--format", "tsv"])
         .arg("--covariates")

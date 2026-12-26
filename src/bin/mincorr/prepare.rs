@@ -27,11 +27,17 @@ pub fn prepare(mut corr: Correlator, m: &mut Matrix, cli: &Cli) -> Result<Correl
 
 /// Covariate values with columns reordered to the data's sample order.
 fn align(c: &Matrix, samples: &[String]) -> Result<Array2<f64>> {
-    let pos: HashMap<&str, usize> = c.col_ids.iter().enumerate().map(|(j, s)| (s.as_str(), j)).collect();
+    // Mark ambiguous names, but keep ignoring extra columns the input never uses.
+    let mut pos = HashMap::with_capacity(c.col_ids.len());
+    for (j, s) in c.col_ids.iter().enumerate() {
+        pos.entry(s.as_str()).and_modify(|slot| *slot = None).or_insert(Some(j));
+    }
     let mut out = Array2::zeros((c.row_ids.len(), samples.len()));
     for (k, s) in samples.iter().enumerate() {
-        let Some(&j) = pos.get(s.as_str()) else {
-            bail!("sample '{s}' is missing from the covariate file");
+        let j = match pos.get(s.as_str()) {
+            Some(&Some(j)) => j,
+            Some(None) => bail!("sample '{s}' appears more than once in the covariate file"),
+            None => bail!("sample '{s}' is missing from the covariate file"),
         };
         out.column_mut(k).assign(&c.data.column(j));
     }
