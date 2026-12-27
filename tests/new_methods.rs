@@ -117,6 +117,15 @@ fn xi_is_directional() {
 }
 
 #[test]
+fn xi_breaks_signed_zero_ties_by_observation_index() {
+    let c = Correlator::new(Method::Chatterjee(ChatterjeeParams::default()));
+    let y = [1.0, 2.0, 3.0, 4.0];
+    // The first two observations tie, so y stays in order and the rank steps sum to 3.
+    let x = [0.0, -0.0, 1.0, 2.0];
+    assert_eq!(c.pair(&x, &y).unwrap().corr, 0.4);
+}
+
+#[test]
 fn dcor_detects_nonmonotone_dependence() {
     let x: Vec<f64> = (0..101).map(|i| f64::from(i) / 50.0 - 1.0).collect();
     let y: Vec<f64> = x.iter().map(|v| v * v).collect();

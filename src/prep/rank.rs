@@ -19,14 +19,14 @@ pub fn sort_order(x: &[f64], idx: &mut Vec<u32>) {
     idx.clear();
     idx.extend(keys.iter().map(|&k| (k & low) as u32));
     if idx.windows(2).any(|w| x[w[0] as usize] > x[w[1] as usize]) {
-        idx.sort_unstable_by(|&a, &b| x[a as usize].total_cmp(&x[b as usize]).then(a.cmp(&b)));
+        idx.sort_unstable_by_key(|&i| (total_order_bits(x[i as usize]), i));
     }
 }
 
-/// Bits of `v` as an integer ordered like [`f64::total_cmp`].
+/// Ordered like [`f64::total_cmp`], but both signs of zero share a key so ties stay in index order.
 #[inline]
 fn total_order_bits(v: f64) -> u64 {
-    let b = v.to_bits();
+    let b = if v == 0.0 { 0 } else { v.to_bits() };
     b ^ if b >> 63 == 1 { u64::MAX } else { 1 << 63 }
 }
 
@@ -160,7 +160,7 @@ mod tests {
                     })
                     .collect();
                 let mut want: Vec<u32> = (0..n as u32).collect();
-                want.sort_by(|&a, &b| x[a as usize].total_cmp(&x[b as usize]));
+                want.sort_by(|&a, &b| x[a as usize].partial_cmp(&x[b as usize]).unwrap());
                 let mut got = Vec::new();
                 sort_order(&x, &mut got);
                 assert_eq!(got, want, "n={n} kind={kind}");
