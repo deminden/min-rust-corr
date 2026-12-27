@@ -5,7 +5,7 @@
 
 use super::scores::{ScoreScratch, Scores};
 use crate::error::{CorrError, Result};
-use crate::prep::standardize::mean;
+use crate::prep::standardize::center;
 use ndarray::ArrayView2;
 
 /// Columns whose norm falls below this fraction of their original norm
@@ -42,8 +42,8 @@ impl Basis {
             buf.clear();
             buf.extend(row.iter());
             let v = scores.apply(&buf, &mut s);
-            let m = mean(v);
-            let mut c: Vec<f64> = v.iter().map(|a| a - m).collect();
+            let mut c = vec![0.0; v.len()];
+            center(v, &mut c);
             let before = norm(&c);
             if !(before > 0.0) {
                 continue;

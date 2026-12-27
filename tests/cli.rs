@@ -239,6 +239,22 @@ fn rejected_covariates_leave_both_results_intact() {
 }
 
 #[test]
+fn unusable_output_paths_fail_before_computing() {
+    let (dir, input) = setup();
+    std::fs::create_dir(dir.path().join("taken")).unwrap();
+    for out in ["missing/result.tsv", "taken"] {
+        cmd(dir.path())
+            .arg(&input)
+            .args(["pearson", "--format", "tsv", "-o", out])
+            .assert()
+            .failure()
+            .stderr(
+                predicate::str::contains("cannot create").and(predicate::str::contains("Computing").not()),
+            );
+    }
+}
+
+#[test]
 fn covariates_xi_edges_and_rho() {
     let (dir, input) = setup();
     let cov = dir.path().join("cov.tsv");

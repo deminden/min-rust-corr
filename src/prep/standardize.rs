@@ -16,18 +16,23 @@ fn mean_parts(x: &[f64]) -> (f64, f64) {
     (m, corr)
 }
 
-/// Write `x − mean(x)` scaled to unit norm into `out`.
-///
-/// Returns [`RowStatus::Degenerate`] (and leaves `out` zeroed) when fewer
-/// than two values are given, when all values are equal, or when the norm
-/// is not a positive finite number.
-pub fn center_unit_norm(x: &[f64], out: &mut [f64]) -> RowStatus {
+/// Write `x − mean(x)` into `out`.
+pub fn center(x: &[f64], out: &mut [f64]) {
     // Adding the correction to a large mean can round it away. Subtract
     // it from each small deviation instead.
     let (m, corr) = mean_parts(x);
     for (o, &v) in out.iter_mut().zip(x) {
         *o = (v - m) - corr;
     }
+}
+
+/// Write `x − mean(x)` scaled to unit norm into `out`.
+///
+/// Returns [`RowStatus::Degenerate`] (and leaves `out` zeroed) when fewer
+/// than two values are given, when all values are equal, or when the norm
+/// is not a positive finite number.
+pub fn center_unit_norm(x: &[f64], out: &mut [f64]) -> RowStatus {
+    center(x, out);
     scale_unit_norm(out, x.len() >= 2 && !all_equal(x))
 }
 

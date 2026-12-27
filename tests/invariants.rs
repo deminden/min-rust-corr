@@ -8,7 +8,7 @@ use mincorr::{
     ChatterjeeParams, CorrError, Correlator, Method, NanPolicy, ProportionalityParams, PvalueSpec,
     packed_index,
 };
-use ndarray::{Array2, s};
+use ndarray::{Array2, array, s};
 
 pub fn methods() -> Vec<Method> {
     let mut m: Vec<Method> =
@@ -186,4 +186,16 @@ fn pearson_preserves_unit_steps_after_a_large_shift() {
     let shifted = x.map(|v| v + (1u64 << 52) as f64);
     let r = Correlator::new(Method::Pearson).pair(&x, &shifted).unwrap().corr;
     assert!((r - 1.0).abs() < 1e-14, "r = {r}");
+}
+
+#[test]
+fn partial_correlation_is_unchanged_by_a_large_covariate_shift() {
+    let x = array![[1.0, 3.0, 2.0, 5.0, 4.0, 7.0], [2.0, 1.0, 4.0, 3.0, 6.0, 5.5]];
+    let z = array![[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]];
+    let partial = |z: &Array2<f64>| {
+        let c = Correlator::new(Method::Pearson).covariates(z.clone());
+        c.full(x.view()).unwrap().corr[[0, 1]]
+    };
+    let (near, far) = (partial(&z), partial(&z.mapv(|v| v + (1u64 << 52) as f64)));
+    assert!((near - far).abs() < 1e-14, "{near} vs {far}");
 }

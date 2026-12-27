@@ -4,7 +4,7 @@
 use crate::args::{Cli, Format};
 use crate::naming::pvalue_path;
 use crate::output::{Cells, EdgeFilter, EdgesSink, MatrixPair, MatrixSink, NpyWriter, Out, Sink, TsvWriter};
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -59,6 +59,30 @@ pub fn plan(cli: &Cli, base: &str, legacy_base: &str, method: &str, with_p: bool
     }
     let pvalues = (with_p && o.format != Format::Edges).then(|| pvalue_path(&corr));
     Ok(Plan { corr, pvalues, legacy: None })
+}
+
+/// Fail early, before a possibly long computation, when an output cannot be
+/// created. Existing files are neither truncated nor created here; special
+/// files such as pipes are left alone.
+pub fn check_writable(plan: &Plan) -> Result<()> {
+    let outputs = std::iter::once(&plan.corr).chain(&plan.pvalues).chain(plan.legacy.iter().map(|l| &l.0));
+    for path in outputs.filter(|p| p.as_os_str() != "-") {
+        let context = || format!("cannot create {}", path.display());
+        match std::fs::metadata(path) {
+            Ok(m) if m.is_dir() => bail!("{}: is a directory", context()),
+            Ok(m) if m.is_file() => {
+                std::fs::OpenOptions::new().write(true).open(path).with_context(context)?;
+            }
+            Ok(_) => {}
+            Err(_) => {
+                let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+                if !dir.is_dir() {
+                    bail!("{}: no such directory", context());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn matrix_sink(cli: &Cli, path: &Path, s: &Shape) -> Result<Box<dyn MatrixSink>> {
