@@ -67,7 +67,6 @@ pub fn run(cli: Cli) -> Result<()> {
         (false, false) => Cells::OffDiagonal,
     };
     let shape = Shape { row_ids: rows_a.clone(), col_ids: cols.clone(), cells, with_p };
-    let mut sink = sinks::build(&cli, &plan, &shape)?;
     rep.say(format!(
         "Computing {method} ({} x {}){}...",
         rows_a.len(),
@@ -77,7 +76,9 @@ pub fn run(cli: Cli) -> Result<()> {
     let a = select(&m.data, &ia);
     let b = cross.then(|| select(&m.data, &ib));
     let overlap = if cross { overlaps(&rows_a, &cols) } else { HashMap::new() };
-    stream(&corr, &cli, a.view(), b.as_ref().map(|b| b.view()), &overlap, &mut *sink)?;
+    let sink = stream(&corr, &cli, a.view(), b.as_ref().map(|b| b.view()), &overlap, || {
+        sinks::build(&cli, &plan, &shape)
+    })?;
     rep.phase("Correlation + output:");
     sink.finish()?;
     for f in sinks::finalize(&plan)? {
@@ -87,23 +88,36 @@ pub fn run(cli: Cli) -> Result<()> {
     Ok(())
 }
 
-/// Compute and feed blocks to the sink.
+/// Wait for the first block before truncating files or emitting a header.
+/// Engine setup can still reject the covariates or the missing-value policy.
 fn stream(
     corr: &Correlator,
     cli: &Cli,
     a: ArrayView2<'_, f64>,
     b: Option<ArrayView2<'_, f64>>,
     overlap: &HashMap<usize, usize>,
-    sink: &mut dyn Sink,
-) -> Result<()> {
+    open: impl Fn() -> Result<Box<dyn Sink>>,
+) -> Result<Box<dyn Sink>> {
+    let mut output = None;
+    let mut scratch = (Vec::new(), Vec::new());
+    let write = |block: RowBlock<'_>| {
+        let sink = match &mut output {
+            Some(sink) => sink,
+            None => output.insert(open().map_err(sink_err)?),
+        };
+        if overlap.is_empty() {
+            sink.block(&block).map_err(sink_err)
+        } else {
+            emit(sink.as_mut(), &block, overlap, &mut scratch)
+        }
+    };
     if let Some(b) = b {
-        let mut scratch = (Vec::new(), Vec::new());
-        corr.cross_blocks(a, b, |blk| emit(sink, &blk, overlap, &mut scratch))?;
+        corr.cross_blocks(a, b, write)?;
     } else {
         let limit = (cli.output.memory_limit_gb * (1u64 << 30) as f64) as usize;
-        corr.clone().triangle_cache(limit).full_blocks(a, |blk| sink.block(&blk).map_err(sink_err))?;
+        corr.clone().triangle_cache(limit).full_blocks(a, write)?;
     }
-    Ok(())
+    output.map_or_else(open, Ok)
 }
 
 /// Rows `idx` of `data`, borrowing when the selection is the identity.

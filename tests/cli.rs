@@ -211,6 +211,34 @@ fn ambiguous_covariate_columns_fail_before_writing_output() {
 }
 
 #[test]
+fn rejected_covariates_leave_both_results_intact() {
+    let (dir, input) = setup();
+    let corr = dir.path().join("result.tsv");
+    let pv = dir.path().join("result_pvalues.tsv");
+    std::fs::write(&corr, "previous correlations").unwrap();
+    std::fs::write(&pv, "previous p-values").unwrap();
+    std::fs::write(dir.path().join("cov.tsv"), "id\ts1\ts2\ts3\ts4\ts5\nage\t40\tNA\t30\t50\t45\n").unwrap();
+    let args = ["pearson", "--covariates", "cov.tsv", "--nan-policy", "propagate", "--format", "tsv"];
+    cmd(dir.path())
+        .arg(&input)
+        .args(args)
+        .args(["--with-pvalues", "-o", "result.tsv"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("non-finite"));
+    assert_eq!(std::fs::read_to_string(&corr).unwrap(), "previous correlations");
+    assert_eq!(std::fs::read_to_string(&pv).unwrap(), "previous p-values");
+    cmd(dir.path())
+        .arg(&input)
+        .args(args)
+        .args(["--subset-a-rows", "alpha", "--subset-vs-all", "-o", "-"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("non-finite"))
+        .stdout(predicate::str::is_empty());
+}
+
+#[test]
 fn covariates_xi_edges_and_rho() {
     let (dir, input) = setup();
     let cov = dir.path().join("cov.tsv");
