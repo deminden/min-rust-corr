@@ -5,10 +5,15 @@ use super::RowStatus;
 /// Accurate mean: plain mean followed by one correction pass, which keeps
 /// the result within a few ulp of the exact mean.
 pub fn mean(x: &[f64]) -> f64 {
+    let (m, corr) = mean_parts(x);
+    m + corr
+}
+
+fn mean_parts(x: &[f64]) -> (f64, f64) {
     let n = x.len() as f64;
     let m = x.iter().sum::<f64>() / n;
     let corr = x.iter().map(|v| v - m).sum::<f64>() / n;
-    m + corr
+    (m, corr)
 }
 
 /// Write `x − mean(x)` scaled to unit norm into `out`.
@@ -17,9 +22,11 @@ pub fn mean(x: &[f64]) -> f64 {
 /// than two values are given, when all values are equal, or when the norm
 /// is not a positive finite number.
 pub fn center_unit_norm(x: &[f64], out: &mut [f64]) -> RowStatus {
-    let m = mean(x);
+    // Adding the correction to a large mean can round it away. Subtract
+    // it from each small deviation instead.
+    let (m, corr) = mean_parts(x);
     for (o, &v) in out.iter_mut().zip(x) {
-        *o = v - m;
+        *o = (v - m) - corr;
     }
     scale_unit_norm(out, x.len() >= 2 && !all_equal(x))
 }

@@ -178,3 +178,12 @@ fn shape_errors_never_panic() {
         }
     }
 }
+
+#[test]
+fn pearson_preserves_unit_steps_after_a_large_shift() {
+    // Every observation is exactly representable, but the shifted mean is not.
+    let x = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0];
+    let shifted = x.map(|v| v + (1u64 << 52) as f64);
+    let r = Correlator::new(Method::Pearson).pair(&x, &shifted).unwrap().corr;
+    assert!((r - 1.0).abs() < 1e-14, "r = {r}");
+}
