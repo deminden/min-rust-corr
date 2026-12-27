@@ -107,3 +107,6 @@ viewing, diffing or grepping them at any commit.
 - 2026-12-24 (0.5): performance work only (see docs/benchmarks.md): own reformulations of
   the existing algorithms and textbook numerics (Chebyshev interpolation, Stirling series
   DLMF 5.11.1 for ln B with one large argument). No external source code consulted.
+- 2026-12-27 (0.5.1): bug fixes contributed by GitHub user cheezeeerd (pull requests #1–#3:
+  `prep/rank.rs`, `prep/standardize.rs`, `bin/mincorr/{prepare,run}.rs` and tests), plus
+  follow-ups. Small corrections to existing code; no new algorithms or references.

@@ -105,7 +105,7 @@ of rows (the CLI does this before `--subset-*` selection), then use
 
 ξ is not symmetric. In the full layout cell (i, j) is ξ(row i → row j), i.e.
 how well row j is a function of row i, and every cell is computed; `upper`
-returns `Unsupported`. Ties in x are ordered by observation index (the paper
+returns `Unsupported`. Ties in x (`0.0` and `-0.0` are tied) are ordered by observation index (the paper
 breaks them at random), which makes results deterministic; ties in y are
 handled exactly. The diagonal is 1.0 by the general convention, although the
 estimator itself gives 1 − 3/(n + 1) for a duplicated tie-free row.

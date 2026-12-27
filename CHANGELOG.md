@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.1 — 2026-12-27
+
+A bug-fix release. Thanks to [@cheezeeerd](https://github.com/cheezeeerd), who
+found, fixed and tested the first four problems below
+([#1](https://github.com/deminden/min-rust-corr/pull/1),
+[#2](https://github.com/deminden/min-rust-corr/pull/2),
+[#3](https://github.com/deminden/min-rust-corr/pull/3)).
+
+### Fixed
+
+- Chatterjee's ξ: `0.0` and `-0.0` are now ordered by observation like any other
+  tie. Before, rows containing both (rounding small negative numbers produces
+  `-0.0`) could give a different ξ, by up to 0.25 in a test with rounded data (#1).
+- Pearson correlation of values with a very large common offset, such as
+  timestamps or numbers near 2⁵², lost accuracy when centring; r could be 0.96
+  instead of 1 (#2).
+- Command line: a sample name that occurs more than once in the `--covariates`
+  file is now an error. Before, the last column was used silently (#3).
+- Command line: input rejected by validation no longer overwrites existing output
+  files (#3).
+- Partial correlation had the same loss of accuracy for covariates with a very
+  large offset, which could change the result substantially.
+
+### Changed
+
+- Command line: an output path that cannot be used is reported before the
+  computation starts.
+
+If you used ξ on data containing both `0.0` and `-0.0`, or Pearson or partial
+correlation on values with very large offsets, recompute those results. Other
+results agree with 0.5.0 up to rounding.
+
 ## 0.5.0 — 2026-12-24
 
 A performance release: same methods, options and results, less time.

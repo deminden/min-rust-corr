@@ -85,7 +85,7 @@ peak RSS.
 - D7 statrs removed (own special functions pass all accuracy tests).
 - D8 resolved: bicor maxPOutliers matches WGCNA exactly.
 - D9 resolved: hellcor default criterion = normalised LOO (matches HellCor).
-- Released on crates.io and PyPI since 0.3.0 (current: 0.5.0).
+- Released on crates.io and PyPI since 0.3.0 (current: 0.5.1).
 
 ## 0.4.0 additions
 
