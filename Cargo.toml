@@ -15,6 +15,7 @@ categories = ["science", "mathematics", "algorithms", "command-line-utilities"]
 include = [
   "src/**",
   "tests/*.rs",
+  "tests/cli/**",
   "tests/common/**",
   "tests/fixtures/**",
   "benches/**",
