@@ -43,7 +43,11 @@ xi = mincorr.corr(x, method="xi")                         # xi[i, j] = ξ(row i 
 
 Inputs may be any NumPy-compatible float array (float32 or float64, C- or
 Fortran-ordered). Labelled pandas output: `mincorr.frames.corr_frame(df)`
-(`pip install "mincorr[pandas]"`). All v0.2 function names
+(`pip install "mincorr[pandas]"`). `corr_frame` matches `other` and pandas
+`covariates` by sample label (columns for a DataFrame, index for a Series).
+Use the same unique labels in any order. Array covariates stay positional.
+
+All v0.2 function names
 (`pearson_matrix`, `kendall_upper_triangle`, …) remain available.
 
 Also available as a Rust crate and a command-line tool (`cargo install mincorr`,
