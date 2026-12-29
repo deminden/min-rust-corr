@@ -82,7 +82,7 @@ pub fn run(cli: Cli) -> Result<()> {
     })?;
     rep.phase("Correlation + output:");
     sink.finish()?;
-    for f in sinks::finalize(&plan)? {
+    for f in sinks::finalize(plan)? {
         rep.say(format!("Wrote {}", f.display()));
     }
     rep.summary();

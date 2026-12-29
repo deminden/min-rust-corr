@@ -23,8 +23,12 @@ pub struct Plan {
     pub corr: PathBuf,
     /// P-value file, when requested.
     pub pvalues: Option<PathBuf>,
-    /// Archive path and member names for `--legacy-tar`.
-    pub legacy: Option<(PathBuf, String, String)>,
+    legacy: Option<Legacy>,
+}
+
+struct Legacy {
+    archive: PathBuf,
+    staging: tempfile::TempDir,
 }
 
 fn ext(f: Format) -> &'static str {
@@ -43,11 +47,15 @@ pub fn plan(cli: &Cli, base: &str, legacy_base: &str, method: &str, with_p: bool
         let tsv = format!("{legacy_base}_{method}_correlations.tsv");
         let ptsv = format!("{legacy_base}_{method}_pvalues.tsv");
         let tar = PathBuf::from(format!("{legacy_base}_{method}_correlations.tar.gz"));
-        let tmp = |n: &str| tar.with_file_name(format!(".{n}.partial"));
+        // Fixed .partial names can belong to someone else or another run.
+        let staging = tempfile::Builder::new()
+            .prefix(".mincorr-")
+            .tempdir_in(".")
+            .context("cannot create a staging directory for --legacy-tar")?;
         return Ok(Plan {
-            corr: tmp(&tsv),
-            pvalues: with_p.then(|| tmp(&ptsv)),
-            legacy: Some((tar, tsv, ptsv)),
+            corr: staging.path().join(tsv),
+            pvalues: with_p.then(|| staging.path().join(ptsv)),
+            legacy: Some(Legacy { archive: tar, staging }),
         });
     }
     let corr = match &o.output {
@@ -77,7 +85,8 @@ pub fn check_writable(cli: &Cli, plan: &Plan) -> Result<()> {
         let handle = Handle::from_path(path).with_context(|| format!("cannot check {}", path.display()))?;
         files.push((path, handle));
     }
-    let outputs = std::iter::once(&plan.corr).chain(&plan.pvalues).chain(plan.legacy.iter().map(|l| &l.0));
+    let outputs =
+        std::iter::once(&plan.corr).chain(&plan.pvalues).chain(plan.legacy.iter().map(|l| &l.archive));
     for path in outputs.filter(|p| p.as_os_str() != "-") {
         let context = || format!("cannot create {}", path.display());
         match std::fs::metadata(path) {
@@ -131,20 +140,16 @@ pub fn build(cli: &Cli, plan: &Plan, s: &Shape) -> Result<Box<dyn Sink>> {
 }
 
 /// Move finished files into place (legacy archive) and list the outputs.
-pub fn finalize(plan: &Plan) -> Result<Vec<PathBuf>> {
-    let Some((tar_path, tsv, ptsv)) = &plan.legacy else {
-        return Ok(std::iter::once(plan.corr.clone()).chain(plan.pvalues.clone()).collect());
+pub fn finalize(plan: Plan) -> Result<Vec<PathBuf>> {
+    let Some(legacy) = plan.legacy else {
+        return Ok(std::iter::once(plan.corr).chain(plan.pvalues).collect());
     };
-    let file = std::fs::File::create(tar_path)?;
+    let file = std::fs::File::create(&legacy.archive)?;
     let mut b = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::default()));
-    b.append_path_with_name(&plan.corr, tsv)?;
-    if let Some(p) = &plan.pvalues {
-        b.append_path_with_name(p, ptsv)?;
+    for path in std::iter::once(&plan.corr).chain(&plan.pvalues) {
+        b.append_path_with_name(path, path.strip_prefix(legacy.staging.path())?)?;
     }
     b.into_inner()?.finish()?;
-    std::fs::remove_file(&plan.corr)?;
-    if let Some(p) = &plan.pvalues {
-        std::fs::remove_file(p)?;
-    }
-    Ok(vec![tar_path.clone()])
+    legacy.staging.close()?;
+    Ok(vec![legacy.archive])
 }

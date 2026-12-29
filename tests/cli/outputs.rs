@@ -85,3 +85,22 @@ fn a_dangling_link_must_not_join_two_new_outputs() {
         .failure();
     assert!(!dir.join("out_pvalues.tsv").exists());
 }
+
+#[test]
+fn legacy_archive_leaves_unrelated_partial_files_alone() {
+    let (dir, input) = setup();
+    let dir = dir.path();
+    let old_corr = dir.join(".expr_pearson_correlations.tsv.partial");
+    let old_p = dir.join(".expr_pearson_pvalues.tsv.partial");
+    let previous = dir.join("previous.tsv");
+    fs::write(&old_corr, "another run").unwrap();
+    fs::write(&previous, "previous results").unwrap();
+    fs::hard_link(&previous, &old_p).unwrap();
+
+    cmd(dir).arg(input).args(["pearson", "--legacy-tar", "--with-pvalues"]).assert().success();
+    assert_eq!(fs::read(previous).unwrap(), b"previous results");
+    assert_eq!(fs::read(old_corr).unwrap(), b"another run");
+    assert_eq!(fs::read(old_p).unwrap(), b"previous results");
+    assert!(dir.join("expr_pearson_correlations.tar.gz").is_file());
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 5);
+}
