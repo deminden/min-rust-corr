@@ -66,7 +66,7 @@ pub fn run(cli: Cli) -> Result<()> {
         (false, true) => Cells::Upper,
         (false, false) => Cells::OffDiagonal,
     };
-    sinks::check_writable(&plan)?;
+    sinks::check_writable(&cli, &plan)?;
     let shape = Shape { row_ids: rows_a.clone(), col_ids: cols.clone(), cells, with_p };
     rep.say(format!(
         "Computing {method} ({} x {}){}...",

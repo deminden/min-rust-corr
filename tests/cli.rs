@@ -289,3 +289,6 @@ fn covariates_xi_edges_and_rho() {
         .success();
     cmd(dir.path()).args([input.to_str().unwrap(), "dcor", "--with-pvalues"]).assert().failure();
 }
+
+#[path = "cli/outputs.rs"]
+mod outputs;
