@@ -7,17 +7,31 @@ from . import corr as _corr
 
 def _align(obj, samples, name):
     """Match observations one to one before dropping the pandas labels."""
+    import pandas as pd
+
     axis = obj.ndim - 1  # DataFrame columns or a Series index
     labels = obj.axes[axis]
     if not samples.is_unique or not labels.is_unique:
         raise ValueError(f"df and {name} must have unique sample labels")
+    mismatch = f"{name} must have the same sample labels as df"
+    if len(labels) != len(samples) or labels.nlevels != samples.nlevels:
+        raise ValueError(mismatch)
+
+    # Comparing integer and floating indexes can round two distinct sample
+    # IDs to the same float. Keep the scalar values when the dtypes differ.
+    if isinstance(labels, pd.MultiIndex) and isinstance(samples, pd.MultiIndex):
+        if any(a.dtype != b.dtype for a, b in zip(labels.levels, samples.levels)):
+            labels = labels.set_levels([level.astype(object) for level in labels.levels])
+            samples = samples.set_levels([level.astype(object) for level in samples.levels])
+    elif labels.dtype != samples.dtype:
+        labels, samples = labels.astype(object), samples.astype(object)
+
     if labels.equals(samples):
         return obj
-    if len(labels) == len(samples) and labels.nlevels == samples.nlevels:
-        order = labels.get_indexer(samples)
-        if (order >= 0).all() and labels.take(order).equals(samples):
-            return obj.take(order, axis=axis)
-    raise ValueError(f"{name} must have the same sample labels as df")
+    order = labels.get_indexer(samples)
+    if (order < 0).any() or not pd.Index(order).is_unique or not labels.take(order).equals(samples):
+        raise ValueError(mismatch)
+    return obj.take(order, axis=axis)
 
 
 def corr_frame(df, other=None, method="pearson", pvalues=False, **kwargs):

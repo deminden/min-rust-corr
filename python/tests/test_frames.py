@@ -45,3 +45,21 @@ def test_multi_index_samples():
     y = x.set_axis(pd.MultiIndex.from_product([["a", "b"], [1, 2], ["c"]]), axis=1)
     with pytest.raises(ValueError, match="other"):
         corr_frame(x, y)
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_large_integer_labels_do_not_round_to_another_sample(multi):
+    def frame(labels):
+        columns = pd.MultiIndex.from_product([["x"], labels]) if multi else labels
+        return pd.DataFrame([[1, 2, 3]], columns=columns)
+
+    n = 2**53
+    # Both n and n + 1 can match float(n) when looking up mixed numeric types.
+    x = frame([n, n + 1, n + 2])
+    y = frame([float(n), float(n + 4), float(n + 2)])
+    with pytest.raises(ValueError, match="other"):
+        corr_frame(x, y)
+    with pytest.raises(ValueError, match="other"):
+        corr_frame(frame([n + 1, n + 4, n + 2]), y)
+    exact = frame([n, n + 4, n + 2])
+    assert corr_frame(exact, y.iloc[:, ::-1]).iat[0, 0] == pytest.approx(1.0)
