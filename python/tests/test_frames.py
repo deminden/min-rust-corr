@@ -71,3 +71,13 @@ def test_mixed_object_labels_do_not_hide_a_permutation():
     x = pd.DataFrame([[1, -1, 0]], columns=[np.int64(n + 1), float(n), "ref"])
     y = x.iloc[:, [1, 0, 2]]
     assert corr_frame(x, y).iat[0, 0] == pytest.approx(1.0)
+
+
+def test_permuted_integer_level_with_a_missing_code():
+    n = 2**53
+    labels = pd.MultiIndex(
+        levels=[["group", "control"], [n, n + 1, n + 2]],
+        codes=[[0, 0, 0, 1], [0, 1, 2, -1]],
+    )
+    x = pd.DataFrame([[1, -1, 2, 0]], columns=labels)
+    assert corr_frame(x, x.iloc[:, [1, 0, 2, 3]]).iat[0, 0] == pytest.approx(1.0)

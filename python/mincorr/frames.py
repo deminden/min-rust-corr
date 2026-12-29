@@ -44,7 +44,8 @@ def _align(obj, samples, name):
     def needs_keys(a, b):
         return a.dtype != b.dtype or mixed(a) or mixed(b)
 
-    if isinstance(labels, pd.MultiIndex) and isinstance(samples, pd.MultiIndex):
+    multi = isinstance(labels, pd.MultiIndex) and isinstance(samples, pd.MultiIndex)
+    if multi:
         if any(needs_keys(a, b) for a, b in zip(labels.levels, samples.levels)):
             labels = labels.set_levels([exact(level) for level in labels.levels])
             samples = samples.set_levels([exact(level) for level in samples.levels])
@@ -53,8 +54,29 @@ def _align(obj, samples, name):
 
     if labels.equals(samples):
         return obj
-    order = labels.get_indexer(samples)
-    if (order < 0).any() or not pd.Index(order).is_unique or not labels.take(order).equals(samples):
+
+    def positions(index, target):
+        try:
+            order = index.get_indexer(target)
+        except pd.errors.InvalidIndexError:
+            return None
+        if (order < 0).any() or not pd.Index(order).is_unique or not index.take(order).equals(target):
+            return None
+        return order
+
+    order = positions(labels, samples)
+    if order is None and multi and any((c == -1).any() for c in (*labels.codes, *samples.codes)):
+        # Older pandas can round integer IDs to floats when get_indexer
+        # flattens a level containing a missing value. Read its codes directly.
+        def keys(index):
+            parts = []
+            for level, codes in zip(index.levels, index.codes):
+                values = [_sample_id(v) for v in level] + [None]  # code -1 means missing
+                parts.append([values[code] for code in codes])
+            return pd.Index(list(zip(*parts)), dtype=object, tupleize_cols=False)
+
+        order = positions(keys(labels), keys(samples))
+    if order is None:
         raise ValueError(mismatch)
     return obj.take(order, axis=axis)
 
