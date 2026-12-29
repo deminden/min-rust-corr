@@ -63,3 +63,11 @@ def test_large_integer_labels_do_not_round_to_another_sample(multi):
         corr_frame(frame([n + 1, n + 4, n + 2]), y)
     exact = frame([n, n + 4, n + 2])
     assert corr_frame(exact, y.iloc[:, ::-1]).iat[0, 0] == pytest.approx(1.0)
+
+
+def test_mixed_object_labels_do_not_hide_a_permutation():
+    n = 2**53
+    # Both columns have distinct IDs even though np.int64(n + 1) == float(n).
+    x = pd.DataFrame([[1, -1, 0]], columns=[np.int64(n + 1), float(n), "ref"])
+    y = x.iloc[:, [1, 0, 2]]
+    assert corr_frame(x, y).iat[0, 0] == pytest.approx(1.0)

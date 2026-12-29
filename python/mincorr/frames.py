@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from . import corr as _corr
+
+
+def _sample_id(value):
+    # NumPy's mixed integer/float comparison can round distinct IDs together,
+    # even inside a tuple or an object index. Use Python's scalar comparison.
+    if isinstance(value, tuple):
+        return tuple(_sample_id(v) for v in value)
+    if isinstance(value, np.generic) and value.dtype.kind in "iufc":
+        return value.item()
+    return value
 
 
 def _align(obj, samples, name):
@@ -13,18 +25,31 @@ def _align(obj, samples, name):
     labels = obj.axes[axis]
     if not samples.is_unique or not labels.is_unique:
         raise ValueError(f"df and {name} must have unique sample labels")
+    if labels is samples:
+        return obj
     mismatch = f"{name} must have the same sample labels as df"
     if len(labels) != len(samples) or labels.nlevels != samples.nlevels:
         raise ValueError(mismatch)
 
-    # Comparing integer and floating indexes can round two distinct sample
-    # IDs to the same float. Keep the scalar values when the dtypes differ.
+    def mixed(index):
+        if isinstance(index, pd.CategoricalIndex):
+            index = index.categories
+        return index.dtype == object and index.inferred_type not in ("string", "bytes")
+
+    def exact(index):
+        if mixed(index):
+            return pd.Index([_sample_id(v) for v in index], dtype=object, tupleize_cols=False)
+        return index.astype(object, copy=False)
+
+    def needs_keys(a, b):
+        return a.dtype != b.dtype or mixed(a) or mixed(b)
+
     if isinstance(labels, pd.MultiIndex) and isinstance(samples, pd.MultiIndex):
-        if any(a.dtype != b.dtype for a, b in zip(labels.levels, samples.levels)):
-            labels = labels.set_levels([level.astype(object) for level in labels.levels])
-            samples = samples.set_levels([level.astype(object) for level in samples.levels])
-    elif labels.dtype != samples.dtype:
-        labels, samples = labels.astype(object), samples.astype(object)
+        if any(needs_keys(a, b) for a, b in zip(labels.levels, samples.levels)):
+            labels = labels.set_levels([exact(level) for level in labels.levels])
+            samples = samples.set_levels([exact(level) for level in samples.levels])
+    elif needs_keys(labels, samples):
+        labels, samples = exact(labels), exact(samples)
 
     if labels.equals(samples):
         return obj
