@@ -16,8 +16,9 @@
 use crate::engine::{PairKernel, PairStat};
 use crate::error::Result;
 use crate::options::PvalueSpec;
+use crate::prep::RowStatus;
 use crate::prep::rank::{Sorted, dense_ranks};
-use crate::prep::standardize::{all_equal, mean};
+use crate::prep::standardize::{all_equal, center_unit_variance, mean};
 use crate::simd::{self, Kernel};
 
 /// Distance-correlation kernel.
@@ -45,11 +46,19 @@ impl DcorRow {
             return None;
         }
         let m = mean(x);
-        let sd = (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / n as f64).sqrt();
-        if !(sd > 0.0 && sd.is_finite()) {
-            return None;
-        }
-        let z: Vec<f64> = x.iter().map(|v| (v - m) / sd).collect();
+        let variance = x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / n as f64;
+        let z: Vec<f64> = if variance.is_normal() {
+            let sd = variance.sqrt();
+            x.iter().map(|v| (v - m) / sd).collect()
+        } else {
+            // The distances are scale invariant even when the squared deviations
+            // overflow or underflow. Keep the usual arithmetic for ordinary rows.
+            let mut z = vec![0.0; n];
+            if center_unit_variance(x, &mut z) != RowStatus::Ok {
+                return None;
+            }
+            z
+        };
         let (perm, mut rank) = (v.order.to_vec(), vec![0; n]);
         dense_ranks(Sorted { x: &z, order: &perm }, &mut rank);
         // s_k = Σ_l |z_k − z_l| from sorted prefix sums.

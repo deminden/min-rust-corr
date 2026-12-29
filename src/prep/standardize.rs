@@ -32,8 +32,37 @@ pub fn center(x: &[f64], out: &mut [f64]) {
 /// than two values are given, when all values are equal, or when the norm
 /// is not a positive finite number.
 pub fn center_unit_norm(x: &[f64], out: &mut [f64]) -> RowStatus {
+    center_scaled(x, out, 1.0)
+}
+
+/// Centre and scale to unit population variance.
+pub(crate) fn center_unit_variance(x: &[f64], out: &mut [f64]) -> RowStatus {
+    center_scaled(x, out, x.len() as f64)
+}
+
+fn center_scaled(x: &[f64], out: &mut [f64], divisor: f64) -> RowStatus {
+    if x.len() < 2 || all_equal(x) {
+        out.fill(0.0);
+        return RowStatus::Degenerate;
+    }
     center(x, out);
-    scale_unit_norm(out, x.len() >= 2 && !all_equal(x))
+    let mut big = max_abs(out);
+    if !big.is_normal() {
+        // A sum can overflow before scaling, or a subnormal row can lose
+        // the fractional part of its mean. Re-centre in power-of-two units.
+        let scale = if big.is_subnormal() { 1.0 / f64::MIN_POSITIVE } else { f64::MIN_POSITIVE };
+        for (o, &v) in out.iter_mut().zip(x) {
+            *o = v * scale;
+        }
+        let (m, corr) = mean_parts(out);
+        out.iter_mut().for_each(|v| *v = (*v - m) - corr);
+        big = max_abs(out);
+    }
+    normalize(out, big, divisor)
+}
+
+fn max_abs(v: &[f64]) -> f64 {
+    v.iter().fold(0.0f64, |m, a| m.max(a.abs()))
 }
 
 /// Scale `v` in place to unit Euclidean norm. `ok` = false forces the
@@ -41,8 +70,11 @@ pub fn center_unit_norm(x: &[f64], out: &mut [f64]) -> RowStatus {
 /// value so that neither overflow nor subnormal underflow can distort the
 /// norm (as in LAPACK's `dnrm2`).
 pub fn scale_unit_norm(v: &mut [f64], ok: bool) -> RowStatus {
-    let big = v.iter().fold(0.0f64, |m, a| m.max(a.abs()));
-    if !ok || !(big > 0.0 && big.is_finite()) {
+    normalize(v, if ok { max_abs(v) } else { 0.0 }, 1.0)
+}
+
+fn normalize(v: &mut [f64], big: f64, divisor: f64) -> RowStatus {
+    if !(big > 0.0 && big.is_finite()) {
         v.fill(0.0);
         return RowStatus::Degenerate;
     }
@@ -52,7 +84,7 @@ pub fn scale_unit_norm(v: &mut [f64], ok: bool) -> RowStatus {
     } else {
         v.iter_mut().for_each(|a| *a /= big);
     }
-    let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+    let norm = (v.iter().map(|a| a * a).sum::<f64>() / divisor).sqrt();
     let inv = 1.0 / norm;
     v.iter_mut().for_each(|a| *a *= inv);
     RowStatus::Ok

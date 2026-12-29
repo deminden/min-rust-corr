@@ -9,7 +9,7 @@
 
 use crate::engine::RowTransform;
 use crate::prep::RowStatus;
-use crate::prep::standardize::{all_equal, mean};
+use crate::prep::standardize::{all_equal, center};
 
 /// ρp row transform: centre (no scaling).
 #[derive(Debug, Clone, Copy, Default)]
@@ -23,8 +23,7 @@ impl RowTransform for Rho {
             out.fill(0.0);
             return RowStatus::Degenerate;
         }
-        let m = mean(x);
-        out.iter_mut().zip(x).for_each(|(o, &v)| *o = v - m);
+        center(x, out);
         RowStatus::Ok
     }
 
