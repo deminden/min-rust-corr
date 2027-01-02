@@ -30,8 +30,15 @@ _DEFAULTS = dict(alpha=6.0, kmax=20, lmax=20, max_p_outliers=1.0, pseudocount=0.
                  mc_samples=10_000, seed=42)
 
 
+def _aligned_f64(a: Any) -> np.ndarray:
+    # A field of a packed record can have a byte stride that isn't a whole
+    # number of doubles. Rust's ndarray uses strides measured in elements.
+    arr = np.asarray(a, dtype=np.float64)
+    return arr if arr.flags.aligned else arr.copy(order="K")
+
+
 def _as_f64(a: Any, ndim: int, name: str) -> np.ndarray:
-    arr = np.asarray(a, dtype=np.float64)  # copies only when dtype requires it
+    arr = _aligned_f64(a)
     if arr.ndim != ndim:
         raise ValueError(f"{name} must be {ndim}-dimensional, got shape {arr.shape}")
     return arr
@@ -47,7 +54,7 @@ def _options(method: str, pvalues: bool, nan_policy: str, params: dict) -> dict:
 def _cov(covariates, n_obs):
     if covariates is None:
         return None
-    z = np.asarray(covariates, dtype=np.float64)
+    z = _aligned_f64(covariates)
     if z.ndim == 1:
         z = z[np.newaxis, :]
     if z.ndim != 2:

@@ -51,6 +51,20 @@ def test_noncontiguous_and_float32_inputs():
     assert np.allclose(mincorr.pearson_matrix(wide), np.corrcoef(wide))
 
 
+def test_packed_record_fields():
+    # A flag after each double gives successive readings a nine-byte stride.
+    x = data(4, 24)
+    records = np.zeros(x.shape, dtype=[("value", "f8"), ("flag", "u1")])
+    values = records["value"]
+    values[:] = x
+    assert not values.flags.aligned
+    assert np.allclose(mincorr.corr(values), np.corrcoef(x))
+    assert np.allclose(mincorr.corr(x, values[:2]), mincorr.corr(x, x[:2]))
+    got = mincorr.corr(x[:3], covariates=values[3])
+    assert np.allclose(got, mincorr.corr(x[:3], covariates=x[3]))
+    assert mincorr.pair(x[0], x[1], covariates=values[3:]) == pytest.approx(got[0, 1])
+
+
 def test_pairs_and_errors():
     x = data(2, 25)
     assert mincorr.kendall_pair(x[0], x[1]) == pytest.approx(mincorr.kendall_matrix(x)[0, 1], abs=1e-15)
