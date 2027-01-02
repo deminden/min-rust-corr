@@ -20,25 +20,35 @@ pub struct Matrix {
     pub data: Array2<f64>,
 }
 
-fn open(path: &Path) -> Result<Box<dyn Read>> {
+/// Read a matrix file.
+pub fn read_matrix(path: &Path, opts: &InputArgs) -> Result<Matrix> {
     let name = path.to_string_lossy();
-    let file = File::open(path).with_context(|| format!("cannot open {name}"))?;
+    let mut file = File::open(path).with_context(|| format!("cannot open {name}"))?;
     if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        let mut archive = tar::Archive::new(MultiGzDecoder::new(file));
-        for entry in archive.entries()? {
-            let mut entry = entry?;
-            if entry.header().entry_type().is_file() {
-                let mut buf = Vec::new();
-                entry.read_to_end(&mut buf)?;
-                return Ok(Box::new(std::io::Cursor::new(buf)));
-            }
-        }
-        bail!("no regular file found in archive {name}");
+        return read_archive(file, opts).with_context(|| format!("reading archive {name}"));
     }
     if name.ends_with(".gz") {
-        return Ok(Box::new(MultiGzDecoder::new(file)));
+        return read_table(&mut MultiGzDecoder::new(file), opts);
     }
-    Ok(Box::new(file))
+    read_table(&mut file, opts)
+}
+
+fn read_archive(file: File, opts: &InputArgs) -> Result<Matrix> {
+    let mut archive = tar::Archive::new(MultiGzDecoder::new(file));
+    // Read past tar's end blocks to validate the gzip trailer and catch concatenated archives.
+    archive.set_ignore_zeros(true);
+    let mut table = None;
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        if table.is_some() {
+            bail!("expected a single regular file in archive, found more than one");
+        }
+        table = Some(read_table(&mut entry, opts)?);
+    }
+    table.context("no regular file found in archive")
 }
 
 fn sniff(header: &str, d: Delimiter) -> char {
@@ -59,9 +69,8 @@ fn parse_cell(s: &str, na: &[String], line: usize, col: usize) -> Result<f64> {
     t.parse::<f64>().map_err(|_| anyhow::anyhow!("line {line}, column {col}: cannot parse '{t}' as a number"))
 }
 
-/// Read a matrix file.
-pub fn read_matrix(path: &Path, opts: &InputArgs) -> Result<Matrix> {
-    let mut lines = BufReader::with_capacity(1 << 20, open(path)?).lines();
+fn read_table(reader: &mut dyn Read, opts: &InputArgs) -> Result<Matrix> {
+    let mut lines = BufReader::with_capacity(1 << 20, reader).lines();
     let header = lines.next().context("input is empty")??;
     let header = header.trim_end_matches('\r');
     let delim = sniff(header, opts.delimiter);
