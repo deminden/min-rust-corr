@@ -199,3 +199,62 @@ fn partial_correlation_is_unchanged_by_a_large_covariate_shift() {
     let (near, far) = (partial(&z), partial(&z.mapv(|v| v + (1u64 << 52) as f64)));
     assert!((near - far).abs() < 1e-14, "{near} vs {far}");
 }
+
+#[test]
+fn partial_correlation_preserves_the_adjustment_across_units() {
+    let data = array![[0., 1., 2., 3., 4., 5.], [0., 2., 0., 3., 1., 4.]];
+    let z = array![[0., 0., 1., 1., 2., 2.]];
+    let partial = |scale| {
+        let out = Correlator::new(Method::Pearson)
+            .covariates(&z * scale)
+            .pvalues(PvalueSpec::Analytic)
+            .full(data.view())
+            .unwrap();
+        (out.corr[[0, 1]], out.pvalues.unwrap()[[0, 1]])
+    };
+    let (r, p) = partial(1.0);
+    for scale in [f64::from_bits(1), 1e-200, 1e200, f64::MAX / 8.0] {
+        let (rs, ps) = partial(scale);
+        assert!((rs - r).abs() < 1e-13 && (ps - p).abs() < 1e-13, "{scale:e}: {rs}, {ps}");
+    }
+}
+
+#[test]
+fn distance_correlation_is_invariant_to_extreme_units() {
+    let x = [0., 1., 2., 3., 4., 5.];
+    let y = [0., 2., 0., 3., 1., 4.];
+    let c = Correlator::new(Method::DistanceCorrelation);
+    let expected = c.pair(&x, &y).unwrap().corr;
+    for scale in [f64::from_bits(1), 1e-200, 1e200, f64::MAX / 8.0] {
+        let r = c.pair(&x.map(|v| v * scale), &y).unwrap().corr;
+        assert!((r - expected).abs() < 1e-13, "{scale:e}: {r}");
+    }
+}
+
+#[test]
+fn proportionality_preserves_the_half_step_in_a_large_mean() {
+    let x = [0., 1., 2., 3., 4., 5.];
+    let shifted = x.map(|v| v + (1u64 << 52) as f64);
+    let raw =
+        Correlator::new(Method::Proportionality(ProportionalityParams { clr: false, ..Default::default() }));
+    let r = raw.pair(&x, &shifted).unwrap().corr;
+    assert!((r - 1.0).abs() < 1e-14, "rho = {r}");
+}
+
+#[test]
+fn pearson_preserves_steps_at_both_ends_of_the_float_range() {
+    let x = [0., 1., 2., 3., 4., 5.];
+    for scale in [f64::from_bits(1), f64::MAX / 8.0] {
+        let scaled = x.map(|v| v * scale);
+        let r = Correlator::new(Method::Pearson).pair(&x, &scaled).unwrap().corr;
+        assert!((r - 1.0).abs() < 1e-14, "{scale:e}: {r}");
+    }
+}
+
+#[test]
+fn balanced_independent_binary_rows_have_zero_distance_correlation() {
+    let x = [0., 0., 0., 0., 0., 0., 1., 1., 1., 1., 1., 1.];
+    let y = [0., 1., 0., 1., 0., 1., 0., 1., 0., 1., 0., 1.];
+    let c = Correlator::new(Method::DistanceCorrelation);
+    assert_eq!(c.pair(&x, &y).unwrap().corr, 0.0);
+}

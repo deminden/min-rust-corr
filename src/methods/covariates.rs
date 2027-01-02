@@ -5,7 +5,8 @@
 
 use super::scores::{ScoreScratch, Scores};
 use crate::error::{CorrError, Result};
-use crate::prep::standardize::center;
+use crate::prep::RowStatus;
+use crate::prep::standardize::center_unit_norm;
 use ndarray::ArrayView2;
 
 /// Columns whose norm falls below this fraction of their original norm
@@ -43,13 +44,13 @@ impl Basis {
             buf.extend(row.iter());
             let v = scores.apply(&buf, &mut s);
             let mut c = vec![0.0; v.len()];
-            center(v, &mut c);
-            let before = norm(&c);
-            if !(before > 0.0) {
+            // Normalise first so the rank decision is independent of the covariate's units.
+            if center_unit_norm(v, &mut c) != RowStatus::Ok {
                 continue;
             }
-            let after = b.residualize(&mut c) * before;
-            if after > RANK_TOL * before {
+            b.remove_projection(&mut c);
+            let after = norm(&c);
+            if after > RANK_TOL {
                 c.iter_mut().for_each(|a| *a /= after);
                 b.q.push(c);
             }
@@ -71,13 +72,17 @@ impl Basis {
     /// passes for stability). Returns ‖v_after‖ / ‖v_before‖.
     pub fn residualize(&self, v: &mut [f64]) -> f64 {
         let before = norm(v);
+        self.remove_projection(v);
+        if before > 0.0 { norm(v) / before } else { 0.0 }
+    }
+
+    fn remove_projection(&self, v: &mut [f64]) {
         for _ in 0..2 {
             for q in &self.q {
                 let c: f64 = q.iter().zip(v.iter()).map(|(a, b)| a * b).sum();
                 v.iter_mut().zip(q).for_each(|(x, a)| *x -= c * a);
             }
         }
-        if before > 0.0 { norm(v) / before } else { 0.0 }
     }
 }
 
