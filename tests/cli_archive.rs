@@ -42,6 +42,19 @@ fn a_single_table_can_span_gzip_members() {
 }
 
 #[test]
+fn macos_attribute_entries_are_not_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("input.tgz"), gzip(&archive(&["./._table.tsv", "./table.tsv"]))).unwrap();
+    Command::cargo_bin("mincorr")
+        .unwrap()
+        .current_dir(dir.path())
+        .args(["input.tgz", "pearson", "--format", "tsv", "-o", "-"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("a\t1.0\t-1.0"));
+}
+
+#[test]
 fn an_incomplete_or_ambiguous_archive_leaves_previous_results_alone() {
     let dir = tempfile::tempdir().unwrap();
     let tar = archive(&["table.tsv"]);

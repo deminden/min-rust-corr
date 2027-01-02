@@ -40,7 +40,9 @@ fn read_archive(file: File, opts: &InputArgs) -> Result<Matrix> {
     let mut table = None;
     for entry in archive.entries()? {
         let mut entry = entry?;
-        if !entry.header().entry_type().is_file() {
+        // macOS tar stores file attributes in extra "._name" entries.
+        let metadata = entry.path()?.file_name().is_some_and(|n| n.to_string_lossy().starts_with("._"));
+        if metadata || !entry.header().entry_type().is_file() {
             continue;
         }
         if table.is_some() {
