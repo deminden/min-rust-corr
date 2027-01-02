@@ -110,3 +110,7 @@ viewing, diffing or grepping them at any commit.
 - 2026-12-27 (0.5.1): bug fixes contributed by GitHub user cheezeeerd (pull requests #1–#3:
   `prep/rank.rs`, `prep/standardize.rs`, `bin/mincorr/{prepare,run}.rs` and tests), plus
   follow-ups. Small corrections to existing code; no new algorithms or references.
+- 2027-01-02 (0.5.2): bug fixes contributed by GitHub user cheezeeerd (pull requests #4–#8:
+  Python wrapper, command-line input/output checks, scaling in `prep/standardize.rs`,
+  `methods/{covariates,dcor,rho}.rs` and tests), plus small follow-ups. No new algorithms
+  or references.

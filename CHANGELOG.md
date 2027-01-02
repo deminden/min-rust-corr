@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.2 — 2027-01-02
+
+A second bug-fix release, again thanks to [@cheezeeerd](https://github.com/cheezeeerd),
+who found, fixed and tested all of the problems below
+([#4](https://github.com/deminden/min-rust-corr/pull/4), [#5](https://github.com/deminden/min-rust-corr/pull/5), [#6](https://github.com/deminden/min-rust-corr/pull/6), [#7](https://github.com/deminden/min-rust-corr/pull/7), [#8](https://github.com/deminden/min-rust-corr/pull/8)).
+
+### Fixed
+
+- Python: `corr_frame` matches the samples of `other` and of pandas `covariates`
+  by label. Before, they were matched by position, so tables with differently
+  ordered columns gave wrong correlations without a warning (#4).
+- Python: fields of packed NumPy records (values at unaligned addresses) were
+  read incorrectly and gave wrong correlations (#8).
+- Partial correlation ignored covariates with very large or very small values
+  (around 1e±200), and distance correlation returned NaN for such rows. Both are
+  now independent of the units. Pearson handles the ends of the floating-point
+  range, and proportionality without clr very large offsets (#7).
+- Command line: an output file that is also an input (matrix, covariates, row
+  lists) or the other output is refused instead of overwritten. This could happen
+  through the derived p-value file name. `--legacy-tar` no longer reuses fixed
+  temporary file names (#5).
+- Command line: damaged `.tar.gz` / `.tgz` input is reported instead of used (#6).
+  Archives made on macOS, which contain extra `._` entries, can now be read.
+
+### Changed
+
+- Python: `corr_frame` raises `ValueError` when the sample labels of the two tables
+  differ or are not unique. To match by position, give both tables the same
+  columns first, e.g. `other.set_axis(df.columns, axis=1)`.
+- Command line: an archive with more than one table is an error; before, the first
+  one was used silently.
+- Dependencies updated to the latest stable releases.
+
+If you used `corr_frame` with two tables, or with pandas covariates, whose samples
+were in different orders, or passed fields of packed NumPy records, recompute
+those results. Other results agree with 0.5.1 up to rounding.
+
 ## 0.5.1 — 2026-12-27
 
 A bug-fix release. Thanks to [@cheezeeerd](https://github.com/cheezeeerd), who
