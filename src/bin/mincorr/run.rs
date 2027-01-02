@@ -66,7 +66,7 @@ pub fn run(cli: Cli) -> Result<()> {
         (false, true) => Cells::Upper,
         (false, false) => Cells::OffDiagonal,
     };
-    sinks::check_writable(&plan)?;
+    sinks::check_writable(&cli, &plan)?;
     let shape = Shape { row_ids: rows_a.clone(), col_ids: cols.clone(), cells, with_p };
     rep.say(format!(
         "Computing {method} ({} x {}){}...",
@@ -82,7 +82,7 @@ pub fn run(cli: Cli) -> Result<()> {
     })?;
     rep.phase("Correlation + output:");
     sink.finish()?;
-    for f in sinks::finalize(&plan)? {
+    for f in sinks::finalize(plan)? {
         rep.say(format!("Wrote {}", f.display()));
     }
     rep.summary();

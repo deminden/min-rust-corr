@@ -15,6 +15,7 @@ categories = ["science", "mathematics", "algorithms", "command-line-utilities"]
 include = [
   "src/**",
   "tests/*.rs",
+  "tests/cli/**",
   "tests/common/**",
   "tests/fixtures/**",
   "benches/**",
@@ -32,7 +33,7 @@ no-default-features = true
 default = ["cli"]
 ## The `mincorr` command-line tool (disable with `default-features = false`
 ## when only the library is needed).
-cli = ["dep:clap", "dep:flate2", "dep:tar", "dep:anyhow", "dep:ryu"]
+cli = ["dep:clap", "dep:flate2", "dep:tar", "dep:anyhow", "dep:ryu", "dep:same-file", "dep:tempfile"]
 ## Link a system BLAS through ndarray for the Gram (matrix-product) kernel.
 blas = ["ndarray/blas"]
 
@@ -60,6 +61,8 @@ flate2 = { workspace = true, optional = true }
 tar = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }
 ryu = { workspace = true, optional = true }
+same-file = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true
@@ -95,6 +98,7 @@ flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] 
 tar = "0.4.47"
 anyhow = "1.0.105"
 ryu = "1.0.23"
+same-file = "1.0.6"
 pyo3 = { version = "0.30.1", features = ["abi3-py39"] }
 numpy = "0.30"
 proptest = "1.12"
